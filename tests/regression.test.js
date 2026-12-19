@@ -163,6 +163,100 @@ near('流量需求取单机构最大', pp.requiredFlow_L_min, 244, 1e-9);
 near('最高回路压力', pp.maxCircuitPressure_bar, 300, 1e-9);
 eq('电机功率校核通过', pp.checks[0].pass, true);
 
+// --- 二期 结构与零件强度（匿名算例）---
+// 2.1 许用应力 [σ]=σs/(β·n)：345/(1.045×1.33)=248.23；355→255.42；轴 800/1.5=533.33
+let mat = C.materialAllowable({ yield_MPa: 345, tensile_MPa: 470, beta: 1.045, safetyFactor: 1.33 });
+near('材料许用应力 Q345口径', mat.allowable_MPa, 248.23, 0.005);
+near('材料许用应力 E36口径', C.materialAllowable({ yield_MPa: 355, beta: 1.045, safetyFactor: 1.33 }).allowable_MPa, 255.42, 0.005);
+near('轴许用应力', 800 / 1.5, 533.33, 0.005);
+// 2.2 风载：q=0.6×250=150Pa，Fw=1.6×150×39.4/1000=9.456kN，Fq=37×490/1000=18.13kN
+let wl = C.windLoad({ windPressure_Pa: 250, windFactor: 0.6, windCoeff: 1.6, boomArea_m2: 39.4, load_kN: 490 });
+near('工作风压', wl.workingPressure_Pa, 150, 1e-9);
+near('臂架风力 Fw', wl.boomWindForce_kN, 9.456, 0.005);
+near('货物风力 Fq', wl.loadWindForce_kN, 18.13, 0.005);
+// 截面：箱型 1068×913、翼缘16/腹板12 => A=55320，Iy=9.143×10^9（算例 9.141×10^9）
+let sec = C.sectionProperties({ type: 'box', width_mm: 1068, height_mm: 913, topThickness_mm: 16, webThickness_mm: 12 });
+near('前臂架截面 A', sec.area_mm2, 55320, 1e-9);
+near('前臂架截面 Iy', sec.Iy_mm4, 9.141e9, 0.005);
+near('前臂架截面 Ix', sec.Ix_mm4, 8.240e9, 0.005);
+// 主臂架箱型 2050×1890、16/12 => A=110192，Ix=7.042×10^10，Iy=6.927×10^10
+sec = C.sectionProperties({ type: 'box', width_mm: 2050, height_mm: 1890, topThickness_mm: 16, webThickness_mm: 12 });
+near('主臂架截面 A', sec.area_mm2, 110192, 1e-9);
+near('主臂架截面 Ix', sec.Ix_mm4, 7.042e10, 0.005);
+near('主臂架截面 Iy', sec.Iy_mm4, 6.927e10, 0.005);
+// 圆管 D2780 t25 => A=216377，W=1.477×10^8（通用公式；算例 A/W 数值不一致未纳入，见缺口清单）
+sec = C.sectionProperties({ type: 'tube', diameter_mm: 2780, thickness_mm: 25 });
+near('基柱圆管截面 A', sec.area_mm2, 216377, 0.005);
+near('基柱圆管 W', sec.Wx_mm3, 1.477e8, 0.005);
+// 塔身复合应力（算例Ⅰ-Ⅰ：M=1107833.5kN·mm 口径换算、W=91394×10^3mm³、Fx=1191.2kN、A=109240）
+let mem = C.memberCheck({ area_mm2: 109240, Wx_mm3: 91394e3, axial_kN: 141.0, moment_kNm: 1107.8335,
+  shear_kN: 1191.2189, allowable_MPa: 248.23 });
+near('塔身弯曲应力', mem.sigmaBend_MPa, 12.12, 0.005);
+near('塔身剪应力', mem.tau_MPa, 10.90, 0.005);
+near('塔身复合应力', mem.sigmaComposite_MPa, 23.2, 0.01);
+// 前臂架悬臂弯矩 M=1.2×(57.2×6.771+1.611×68.6×10.647)=1876.6kN·m；RZ=201.2kN；RX=110.5kN
+let cant = C.cantileverLoad({ selfWeight_kN: 57.2, selfCgDist_m: 6.771, load_kN: 68.6, loadDist_m: 10.647,
+  ropeTension_kN: 68.6, phiH: 1.611, phiD: 1.2, k1: 1 });
+near('前臂架 Mmax', cant.moment_kNm, 1876.594, 0.005);
+near('前臂架 RZ', cant.vertical_kN, 201.24, 0.005);
+near('前臂架 RX', cant.axial_kN, 110.51, 0.005);
+mem = C.memberCheck({ area_mm2: 55320, Wx_mm3: 20026035, axial_kN: cant.axial_kN,
+  moment_kNm: cant.moment_kNm, shear_kN: cant.vertical_kN, allowable_MPa: 248.23 });
+near('前臂架弯曲应力', mem.sigmaBend_MPa, 93.7, 0.005);
+near('前臂架轴向应力', mem.sigmaAxial_MPa, 2.0, 0.01);
+near('前臂架剪应力', mem.tau_MPa, 3.6, 0.02);
+// 主臂架 M=1.2×(309.96×14.526+1.611×49×28.219)=8075.8kN·m；σ弯=117.5；σcp=118.5
+cant = C.cantileverLoad({ selfWeight_kN: 309.96, selfCgDist_m: 14.526, load_kN: 49, loadDist_m: 28.219,
+  ropeTension_kN: 49, phiH: 1.611, phiD: 1.2, k1: 1 });
+near('主臂架 Mmax', cant.moment_kNm, 8075.807, 0.005);
+near('主臂架 RZ', cant.vertical_kN, 466.67, 0.005);
+mem = C.memberCheck({ area_mm2: 110192, Wx_mm3: 68702573, axial_kN: cant.axial_kN,
+  moment_kNm: cant.moment_kNm, shear_kN: cant.vertical_kN, allowable_MPa: 248.23 });
+near('主臂架弯曲应力', mem.sigmaBend_MPa, 117.5, 0.005);
+near('主臂架复合应力', mem.sigmaComposite_MPa, 118.5, 0.005);
+// 板局部屈曲 kc=7.59/(1+1.1)=3.614
+let plate = C.plateBuckling({ thickness_mm: 20, width_mm: 865, stressRatio_phi: 1, yield_MPa: 345 });
+near('板屈曲 kc', plate.kc, 3.614, 0.005);
+// 基柱壳屈曲 f=25×345/206000=0.0419，t/R=0.0181<f（公式代入 σccr=747.7，算例数值不一致见缺口）
+let shell = C.shellBuckling({ yield_MPa: 345, thickness_mm: 25, meanRadius_mm: 1377.5, safetyFactor: 1.75 });
+near('基柱 f', shell.f, 0.0419, 0.005);
+near('基柱 t/R', shell.thicknessRatio, 0.0181, 0.01);
+eq('基柱需稳定性分析', shell.needStabilityCheck, true);
+near('基柱 σccr 公式代入', shell.criticalStress_MPa, 747.7, 0.005);
+// 零件轴：支撑轴 d200 M=76.987kN·m N=560kN => σ=98.02 τ=17.82 σcp=102.8
+let pin = C.pinCheck({ diameter_mm: 200, reaction_kN: 560, moment_kNm: 76.987, allowable_MPa: 533.33 });
+near('支撑轴 A', pin.area_mm2, 31416, 0.005);
+near('支撑轴 W', pin.modulus_mm3, 785398, 0.005);
+near('支撑轴 σ', pin.sigma_MPa, 98.02, 0.005);
+near('支撑轴 τ', pin.tau_MPa, 17.82, 0.005);
+near('支撑轴复合应力', pin.sigmaComposite_MPa, 102.8, 0.005);
+// 滑轮轴 d170 F=490kN L=196mm => M=24.01kN·m σ=49.78 σcp=53.17 挤压36.03
+pin = C.pinCheck({ diameter_mm: 170, load_kN: 490, span_mm: 196, allowable_MPa: 533.33,
+  plateThickness_mm: 40, plateAllowable_MPa: 226 });
+near('滑轮轴弯矩', pin.moment_kNm, 24.01, 0.005);
+near('滑轮轴 σ', pin.sigma_MPa, 49.78, 0.005);
+near('滑轮轴复合应力', pin.sigmaComposite_MPa, 53.17, 0.005);
+near('滑轮支撑板挤压', pin.plateBearing_MPa, 36.03, 0.005);
+// 变幅油缸轴 d180 F=1117.8kN L=70mm => M=19.561 σ=34.16 σcp=51.13 挤压62.1
+pin = C.pinCheck({ diameter_mm: 180, load_kN: 1117.8, span_mm: 70, allowable_MPa: 533.33,
+  plateThickness_mm: 50, plateAllowable_MPa: 226 });
+near('油缸轴弯矩', pin.moment_kNm, 19.561, 0.005);
+near('油缸轴 σ', pin.sigma_MPa, 34.16, 0.005);
+near('油缸轴复合应力', pin.sigmaComposite_MPa, 51.13, 0.005);
+near('油缸支撑板挤压', pin.plateBearing_MPa, 62.1, 0.005);
+// 臂架轴承静载安全系数 10600/559.9=18.93
+let brg = C.bearingCheck({ load_kN: 559.9, ratedStatic_kN: 10600, ratedDynamic_kN: 1630, safetyRequired: 2.5 });
+near('轴承静载安全系数', brg.staticSafety, 18.93, 0.005);
+eq('轴承校核通过', brg.checks[0].pass, true);
+// 整体屈曲：λ=μL/r，欧拉应力随 λ 增大而减小（单调性边界）
+let buck1 = C.memberCheck({ type: 'tube', diameter_mm: 1000, thickness_mm: 20, axial_kN: 1000,
+  moment_kNm: 100, shear_kN: 10, allowable_MPa: 248, length_mm: 10000, mu: 1, yield_MPa: 345 });
+let buck2 = C.memberCheck({ type: 'tube', diameter_mm: 1000, thickness_mm: 20, axial_kN: 1000,
+  moment_kNm: 100, shear_kN: 10, allowable_MPa: 248, length_mm: 30000, mu: 1, yield_MPa: 345 });
+eq('屈曲长细比随长度增大', buck2.slenderness > buck1.slenderness, true);
+eq('屈曲许用随长度减小', buck2.bucklingAllowable_MPa < buck1.bucklingAllowable_MPa, true);
+
+
 // --- 边界 ---
 try { C.daf({ swl_t: 0, alphaAbove: 1.3, alphaBelow: 2 }); console.log('FAIL 零SWL应抛错'); fail++; }
 catch (e) { console.log('PASS 零SWL抛错: ' + e.message); pass++; }

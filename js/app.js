@@ -19,8 +19,19 @@ function readParams() {
    'slewBearingFaAllow','slewBearingMAllow','slewBoltCount','slewBoltPitch','slewBoltProof','slewBoltArea',
    'slewBoltYield','slewBoltReq','slewDriveCount','slewReducerRatio','slewReducerRated','slewRingTeeth',
    'slewPinionTeeth','slewModule','slewGearForceMax','slewBrakeTorque','slewMotorDp','slewMotorDispSel',
-   'pumpSimFactor','pumpFlowFactor','pumpCount','pumpDisp','pumpSpeed','pumpEtaV','pumpSysP','pumpRatedP'
+   'pumpSimFactor','pumpFlowFactor','pumpCount','pumpDisp','pumpSpeed','pumpEtaV','pumpSysP','pumpRatedP',
+   'matYield','matTensile','matBeta','matN','matCompFactor','matE','strPhiH','strPhiD','strK1','strTestFactor',
+   'strWindFactor','strLoadWindCoeff','strBuckleN','towerPlateT','towerPlateB','towerPlatePhi',
+   'frontQi','frontLi','frontQ','frontLq','frontS','mainQi','mainLi','mainQ','mainLq','mainS',
+   'shaftYield','shaftN','plateAllow','pinSupD','pinSupR','pinSupM','pinSupPlateB','pinSupPlateN',
+   'pinSheaveD','pinSheaveF','pinSheaveSpan','pinSheavePlateB','bearingLoad','bearingRatedStatic',
+   'bearingRatedDyn','bearingReq','cylPinD','cylPinSpan','cylPinPlateB'
   ].forEach(function (k) { p[k] = p[k] === '' || p[k] == null ? null : Number(p[k]); });
+  ['tower','front','main','base'].forEach(function (pre) {
+    ['B','H','Tt','Tb','Ts','D','T','Len','Mu','Axial','Moment','Shear'].forEach(function (suf) {
+      var k = pre + suf; p[k] = p[k] === '' || p[k] == null ? null : Number(p[k]);
+    });
+  });
   p.optPersonnel = !!p.optPersonnel; p.optSubsea = !!p.optSubsea; p.optCT = !!p.optCT;
   return p;
 }
@@ -76,7 +87,59 @@ function compute(p) {
     ct = C.constantTension({ load_t: load, compSpeed_mps: p.ctSpeed, availablePower_kW: p.motorPower,
       efficiency: p.ctEta, g: p.g });
   }
-  return { daf: daf, hoist: hoist, geo: geo, thrustUsed: thrustUsed, cyl: cyl, slew: slew, pump: pump, ct: ct };
+  // --- 二期 结构与零件强度 ---
+  var mat = C.materialAllowable({ yield_MPa: p.matYield, tensile_MPa: p.matTensile, beta: p.matBeta,
+    safetyFactor: p.matN, compositeFactor: p.matCompFactor });
+  var combo = C.loadCombination({ swl_t: p.swl, rigging_t: p.rigging, g: p.g, phiH: p.strPhiH, phiD: p.strPhiD,
+    k1: p.strK1, testFactor: p.strTestFactor, selfWeight_kN: p.slewBoomWeight + p.slewTowerWeight,
+    windPressure_Pa: p.slewWindP, windFactor: p.strWindFactor, windCoeff: p.slewWindCoeff,
+    boomArea_m2: p.slewWindArea, loadWindCoeff_N_per_kN: p.strLoadWindCoeff });
+  function member(pre, name, auto) {
+    var sec = C.sectionProperties({ type: p[pre + 'SecType'], width_mm: p[pre + 'B'], height_mm: p[pre + 'H'],
+      topThickness_mm: p[pre + 'Tt'], bottomThickness_mm: p[pre + 'Tb'], webThickness_mm: p[pre + 'Ts'],
+      diameter_mm: p[pre + 'D'], thickness_mm: p[pre + 'T'] });
+    return C.memberCheck({ name: name, section: sec,
+      axial_kN: p[pre + 'Axial'] > 0 ? p[pre + 'Axial'] : auto.axial_kN,
+      moment_kNm: p[pre + 'Moment'] > 0 ? p[pre + 'Moment'] : auto.moment_kNm,
+      shear_kN: p[pre + 'Shear'] > 0 ? p[pre + 'Shear'] : auto.shear_kN,
+      allowable_MPa: mat.allowable_MPa, compositeAllowable_MPa: mat.compositeAllowable_MPa,
+      length_mm: p[pre + 'Len'], mu: p[pre + 'Mu'], yield_MPa: p.matYield,
+      youngsModulus_MPa: p.matE, bucklingSafety: p.strBuckleN });
+  }
+  var tower = member('tower', '塔身', { axial_kN: slew.verticalForce_kN, moment_kNm: slew.overturnMoment_kNm, shear_kN: slew.horizontalForce_kN });
+  var towerPlate = C.plateBuckling({ thickness_mm: p.towerPlateT, width_mm: p.towerPlateB,
+    stressRatio_phi: p.towerPlatePhi, yield_MPa: p.matYield, youngsModulus_MPa: p.matE,
+    safetyFactor: p.matN, appliedStress_MPa: tower.sigmaNormal_MPa });
+  function boom(pre, name) {
+    var load = C.cantileverLoad({ selfWeight_kN: p[pre + 'Qi'], selfCgDist_m: p[pre + 'Li'],
+      load_kN: p[pre + 'Q'], loadDist_m: p[pre + 'Lq'], ropeTension_kN: p[pre + 'S'],
+      phiH: p.strPhiH, phiD: p.strPhiD, k1: p.strK1 });
+    var chk = member(pre, name, { axial_kN: load.axial_kN, moment_kNm: load.moment_kNm, shear_kN: load.vertical_kN });
+    chk.load = load; return chk;
+  }
+  var front = boom('front', '前臂架'), main = boom('main', '主臂架');
+  var base = member('base', '基柱', { axial_kN: slew.verticalForce_kN, moment_kNm: slew.overturnMoment_kNm, shear_kN: slew.horizontalForce_kN });
+  var baseShell = C.shellBuckling({ yield_MPa: p.matYield, youngsModulus_MPa: p.matE,
+    thickness_mm: p.baseT, diameter_mm: p.baseD, safetyFactor: p.strBuckleN,
+    appliedStress_MPa: base.sigmaNormal_MPa });
+  var shaftAllow = p.shaftYield / p.shaftN;
+  var pinSup = C.pinCheck({ name: '臂架支撑轴', diameter_mm: p.pinSupD, reaction_kN: p.pinSupR,
+    moment_kNm: p.pinSupM, allowable_MPa: shaftAllow, plateThickness_mm: p.pinSupPlateB,
+    plateCount: p.pinSupPlateN, plateAllowable_MPa: p.plateAllow });
+  var sheaveF = p.pinSheaveF > 0 ? p.pinSheaveF : 2 * hoist.Smax_kN;
+  var pinSheave = C.pinCheck({ name: '滑轮轴', diameter_mm: p.pinSheaveD, load_kN: sheaveF,
+    span_mm: p.pinSheaveSpan, allowable_MPa: shaftAllow, plateThickness_mm: p.pinSheavePlateB,
+    plateCount: 1, plateAllowable_MPa: p.plateAllow });
+  var bearing = C.bearingCheck({ load_kN: p.bearingLoad > 0 ? p.bearingLoad : p.pinSupR,
+    ratedStatic_kN: p.bearingRatedStatic, ratedDynamic_kN: p.bearingRatedDyn, safetyRequired: p.bearingReq });
+  var cylPinLoad = thrustUsed / Math.max(1, p.cylCount || 1);
+  var pinCyl = C.pinCheck({ name: '变幅油缸轴', diameter_mm: p.cylPinD, load_kN: cylPinLoad,
+    span_mm: p.cylPinSpan, allowable_MPa: shaftAllow, plateThickness_mm: p.cylPinPlateB,
+    plateCount: 1, plateAllowable_MPa: p.plateAllow });
+  var structure = { mat: mat, combo: combo, tower: tower, towerPlate: towerPlate, front: front, main: main,
+    base: base, baseShell: baseShell, shaftAllow: shaftAllow, pinSup: pinSup, pinSheave: pinSheave,
+    sheaveF: sheaveF, bearing: bearing, pinCyl: pinCyl, cylPinLoad: cylPinLoad };
+  return { daf: daf, hoist: hoist, geo: geo, thrustUsed: thrustUsed, cyl: cyl, slew: slew, pump: pump, ct: ct, structure: structure };
 }
 
 function rows(p, r) {
@@ -157,11 +220,54 @@ function rows(p, r) {
   add('电机泵', '流量需求 Q需', 'max（单机构最大， k流·ΣQ）', fmt(pp.requiredFlow_L_min, 1), 'L/min');
   add('电机泵', '泵流量 Qp / 需求排量', '泵数·qp·n·ηv/1000 / Q需换算', fmt(pp.pumpFlow_L_min, 1) + ' / ' + fmt(pp.requiredDisplacement_cm3_rev, 1), 'L/min / cm³/r');
   add('电机泵', '最高回路压力 / 系统设定', 'max（各回路） / 设定值', fmt(pp.maxCircuitPressure_bar, 0) + ' / ' + fmt(p.pumpSysP, 0), 'bar');
+
+  var st = r.structure;
+  add('材料', '许用应力 [σ]', '[σ]=σs/(β·n)=' + p.matYield + '/(' + p.matBeta + '×' + p.matN + ')', fmt(st.mat.allowable_MPa, 1), 'MPa');
+  add('材料', '复合许用 / 屈强比', '[σ]×倍数 / σs/σb', fmt(st.mat.compositeAllowable_MPa, 1) + ' / ' + fmt(st.mat.yieldRatio, 3), 'MPa / —');
+  add('载荷组合', '工况Ⅰ/Ⅱ 起升设计载荷', 'φd·φh·(SWL+q)g（不叠加 αCZ×ΨCZ）', fmt(st.combo.caseII_kN, 1), 'kN');
+  add('载荷组合', '工况Ⅳ 试验载荷', 'k试·(SWL+q)g', fmt(st.combo.caseIV_kN, 1), 'kN');
+  add('载荷组合', '工作风压 / 臂架风力 / 货物风力', 'q=k·q0 / c·q·A / k载·Q', fmt(st.combo.wind.workingPressure_Pa, 0) + ' / ' + fmt(st.combo.wind.boomWindForce_kN, 2) + ' / ' + fmt(st.combo.wind.loadWindForce_kN, 2), 'Pa / kN / kN');
+  add('几何', '幅度 / Tmax 仰角 / 变幅力', 'R / α(Tmax) / 几何 Tmax（2.3/2.4）', fmt(p.radius, 1) + ' / ' + fmt(r.geo.alphaAtMax_deg, 0) + ' / ' + fmt(r.geo.thrustMax_kN, 1), 'm / ° / kN');
+  function memberRows(secName, chk, loadNote) {
+    var sec = chk.section;
+    add(secName, '截面 A / Ix / Wx', loadNote, fmt(sec.area_mm2, 0) + ' / ' + fmt(sec.Ix_mm4 / 1e8, 3) + '×10⁸ / ' + fmt(sec.Wx_mm3 / 1e6, 2) + '×10⁶', 'mm² / mm⁴ / mm³');
+    add(secName, '弯曲/轴向/剪应力', 'σ弯=M/Wx，σ轴=N/A，τ=V/A', fmt(chk.sigmaBend_MPa, 1) + ' / ' + fmt(chk.sigmaAxial_MPa, 1) + ' / ' + fmt(chk.sigmaNormal_MPa ? chk.tau_MPa : 0, 1), 'MPa');
+    add(secName, '复合应力 / 利用率', 'σcp=√(σ正²+3τ²) / σcp÷[σ]复合', fmt(chk.sigmaComposite_MPa, 1) + ' / ' + fmt(chk.utilization, 3), 'MPa / —',
+      chk.utilization <= 1 ? '满足' : '不满足');
+    if (chk.slenderness) add(secName, '长细比 λ / 屈曲许用 / 利用率', 'λ=μL/r，[σcr]=σcr折减/n屈曲', fmt(chk.slenderness, 1) + ' / ' + fmt(chk.bucklingAllowable_MPa, 1) + ' / ' + fmt(chk.bucklingUtilization, 3), '— / MPa / —',
+      chk.bucklingUtilization <= 1 ? '满足' : '不满足');
+  }
+  memberRows('塔身', st.tower, 'N/M/V 取回转 Gp/倾覆力矩/H（覆盖值优先）');
+  add('塔身', '受压板局部屈曲 kc / 折减临界 / 许用', 'kc=7.59/(φ+1.1)，σcr=kcπ²E/(12(1−ν²))(t/b)²', fmt(st.towerPlate.kc, 3) + ' / ' + fmt(st.towerPlate.reducedCriticalStress_MPa, 1) + ' / ' + fmt(st.towerPlate.allowable_MPa, 1), '— / MPa / MPa',
+    st.towerPlate.utilization <= 1 ? '满足' : '不满足');
+  add('前臂架', '隔离体弯矩 Mmax / RZ / RX', 'φd(k1QiLi+φhQLq) / φd(k1Qi+φhQ) / φhS', fmt(st.front.load.moment_kNm, 1) + ' / ' + fmt(st.front.load.vertical_kN, 1) + ' / ' + fmt(st.front.load.axial_kN, 1), 'kN·m / kN / kN');
+  memberRows('前臂架', st.front, '悬臂隔离体截面');
+  add('主臂架', '隔离体弯矩 Mmax / RZ / RX', 'φd(k1QiLi+φhQLq) / φd(k1Qi+φhQ) / φhS', fmt(st.main.load.moment_kNm, 1) + ' / ' + fmt(st.main.load.vertical_kN, 1) + ' / ' + fmt(st.main.load.axial_kN, 1), 'kN·m / kN / kN');
+  memberRows('主臂架', st.main, '悬臂隔离体截面');
+  memberRows('基柱', st.base, 'N/M/V 取回转 Gp/倾覆力矩/H（覆盖值优先）');
+  add('基柱', '壳屈曲 t/R / f=25σs/E / 屈曲许用', 'σccr=0.2Et/R，折减后 ÷n屈曲', fmt(st.baseShell.thicknessRatio, 4) + ' / ' + fmt(st.baseShell.f, 4) + ' / ' + fmt(st.baseShell.bucklingAllowable_MPa, 1), '— / — / MPa',
+    st.baseShell.utilization <= 1 ? '满足' : '不满足');
+  function pinRows(secName, pin, note) {
+    add(secName, '轴 A / W / 弯矩', note, fmt(pin.area_mm2, 0) + ' / ' + fmt(pin.modulus_mm3, 0) + ' / ' + fmt(pin.moment_kNm, 2), 'mm² / mm³ / kN·m');
+    add(secName, 'σ / τ / 复合应力 / 利用率', 'σ=M/W，τ=N/A，σcp=√(σ²+3τ²)', fmt(pin.sigma_MPa, 1) + ' / ' + fmt(pin.tau_MPa, 1) + ' / ' + fmt(pin.sigmaComposite_MPa, 1) + ' / ' + fmt(pin.utilization, 3), 'MPa / —',
+      pin.utilization <= 1 ? '满足' : '不满足');
+    if (pin.plateBearing_MPa != null) add(secName, '支撑板挤压应力 / 利用率', 'σj=N/(d·B·板数)', fmt(pin.plateBearing_MPa, 1) + ' / ' + fmt(pin.plateUtilization, 3), 'MPa / —',
+      pin.plateUtilization <= 1 ? '满足' : '不满足');
+  }
+  add('零件', '轴许用应力', '[σ]轴=σs轴/n轴', fmt(st.shaftAllow, 1), 'MPa');
+  pinRows('零件·支撑轴', st.pinSup, '支反力与弯矩用户填（图纸）');
+  pinRows('零件·滑轮轴', st.pinSheave, '简支集中载荷 M=F·L/4，F=' + fmt(st.sheaveF, 1) + ' kN');
+  add('轴承', '当量载荷 / 静载安全系数 / 动载比', 'n=C0/P0，C/P', fmt(st.bearing.equivalentLoad_kN, 1) + ' / ' + fmt(st.bearing.staticSafety, 2) + ' / ' + fmt(st.bearing.dynamicRatio, 2), 'kN / — / —',
+    st.bearing.staticSafety >= p.bearingReq ? '满足' : '不满足');
+  pinRows('油缸轴', st.pinCyl, '单缸推力 ' + fmt(st.cylPinLoad, 1) + ' kN，M=F·L/4');
   return out;
 }
 
 function checksHtml(r) {
-  var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks, r.slew.checks, r.pump.checks);
+  var st = r.structure;
+  var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks, r.slew.checks, r.pump.checks,
+    st.tower.checks, st.towerPlate.checks, st.front.checks, st.main.checks, st.base.checks,
+    st.baseShell.checks, st.pinSup.checks, st.pinSheave.checks, st.bearing.checks, st.pinCyl.checks);
   if (r.ct && r.ct.powerPass != null) all.push({ name: '恒张力补偿功率 ≤ 主电机总功率', pass: r.ct.powerPass });
   if (!all.length) return '';
   return '<h3>校核结论</h3><table><tr><th>项目</th><th>结论</th></tr>' +
@@ -180,7 +286,7 @@ function bookHtml(p, r, rs) {
   var today = new Date().toISOString().slice(0, 10);
   return '<div class="cover"><h2>起重机计算书</h2><p>' + esc(p.model || '（型号未填）') + ' · ' + esc(p.type) + '</p>' +
     '<p>项目：' + esc(p.project || '—') + '</p><p>编制：' + esc(p.author || '—') + '　校对：' + esc(p.checker || '—') + '　审核：' + esc(p.approver || '—') + '</p>' +
-    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一期生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
+    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一/二期生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
     '<h3>目录</h3><ol><li>总体与机构（1.1 概述 / 1.2 作业条件 / 1.3 基本技术数据 / 1.4 起升机构 / 1.5 折臂·伸缩机构 / 1.6 变幅机构 / 1.7 回转机构 / 1.8 电机和液压泵）</li>' +
     '<li>结构与零件强度（二期，未实现）</li><li>搁置状态（三期，未实现）</li><li>附录：DAF/载人/水下/恒张力核算与规范出处</li></ol>' +
     '<h3>1. 总体与机构</h3>' +
@@ -198,7 +304,25 @@ function bookHtml(p, r, rs) {
     tableHtml(rs.filter(function (x) { return x.sec === '回转'; })) +
     '<p><b>1.8 电机和液压泵：</b>各机构功率/流量/压力汇总、同时工作系数、电机与泵校核见下表。</p>' +
     tableHtml(rs.filter(function (x) { return x.sec === '电机泵'; })) +
-    '<h3>2. 结构与零件强度</h3><p>二期实现，本版未计算。</p>' +
+    '<h3>2. 结构与零件强度</h3>' +
+    '<p><b>2.1 材料：</b>' + esc(p.matGrade || '（牌号未填）') + '，σs=' + p.matYield + ' MPa，σb=' + p.matTensile +
+    ' MPa，[σ]=σs/(β·n)=' + fmt(r.structure.mat.allowable_MPa, 1) + ' MPa，复合许用 ' + fmt(r.structure.mat.compositeAllowable_MPa, 1) + ' MPa。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '材料'; })) +
+    '<p><b>2.2 载荷工况与组合：</b>工况Ⅰ无风动载（机构功率）、Ⅱ动载+风载（结构与零件强度）、Ⅳ静载试验；' +
+    '结构系数 φh=' + p.strPhiH + '、φd=' + p.strPhiD + '、k1=' + p.strK1 + '。αCZ×ΨCZ 为 BV 总倍数口径，不与 φh/φd 叠加。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '载荷组合'; })) +
+    '<p><b>2.3 几何尺寸 / 2.4 幅度、仰角及变幅力：</b>幅度 R=' + p.radius + ' m（Rmin–Rmax ' + p.rmin + '–' + p.rmax +
+    ' m），几何推力 Tmax=' + fmt(r.geo.thrustMax_kN, 1) + ' kN @ α=' + fmt(r.geo.alphaAtMax_deg, 0) + '°，力臂 h=' + fmt(r.geo.armAtMax_m, 3) + ' m（详见 1.5/1.6）。</p>' +
+    '<p><b>2.5 塔身：</b>N/M/V 自动取回转总垂直力/倾覆力矩/水平力（覆盖值优先），含受压板局部屈曲。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '塔身'; })) +
+    '<p><b>2.6 前臂架 / 2.7 主臂架：</b>悬臂隔离体 Mmax=φd(k1·Qi·Li+φh·Q·Lq)，截面 A/I/W 自动计算，' +
+    'σcp=√(σ正²+3τ²)，含整体屈曲（λ=μL/r、欧拉+折减）。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '前臂架' || x.sec === '主臂架'; })) +
+    '<p><b>2.8 基柱：</b>圆筒壳屈曲 σccr=0.2Et/R，t/R 与 f=25σs/E 比较，折减后除以屈曲安全系数。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '基柱'; })) +
+    '<p><b>2.9 主要零件 / 2.10 臂架轴承 / 2.11 变幅油缸轴：</b>轴 σ=M/W、τ=N/A、σcp=√(σ²+3τ²)，' +
+    '支撑板挤压 σj=N/(d·B·板数)，轴承静载安全系数 n=C0/P0。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec.indexOf('零件') === 0 || x.sec === '轴承' || x.sec === '油缸轴'; })) +
     '<h3>3. 搁置状态</h3><p>三期实现，本版未计算。</p>' +
     '<h3>4. 附录：DAF / 载人 / 水下 / 恒张力核算</h3>' +
     '<p class="formula">K = α上/α下 = ' + p.alphaAbove + '/' + p.alphaBelow + ' = ' + fmt(r.daf.K, 3) +

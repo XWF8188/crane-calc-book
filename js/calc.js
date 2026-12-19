@@ -455,7 +455,251 @@
     return r;
   }
 
+
+  /*
+   * 二期 结构与零件强度（计算书第 2 章）
+   * 口径衔接（重要）：结构强度按载荷组合工况（依据计算书 2.2：Ⅰ无风动载/Ⅱ动载+风载/
+   * Ⅳ静载试验，Ⅲ搁置为三期）以 φh（起升动载）/φd（作业）/k1（质量）计入；
+   * 一期 DAF 的 αCZ×ΨCZ 是 BV 总设计倍数口径，与 φh/φd 不是同一套系数，
+   * 本模块不把两者相乘，避免重复叠加。用户若按 αCZ×ΨCZ 口径校核，
+   * 应把等效总倍数填入 φh 并令 φd=1（或反之），并在计算书中注明口径。
+   * 许用应力 [σ]=σs/(β·n)（依据计算书 2.1，β 屈强比修正、n 安全系数均用户填）；
+   * 复合应力 σcp=√(σ²+3τ²)（von Mises，依据计算书 2.5–2.9 回归复算一致）。
+   */
+
+  function materialAllowable(o) {
+    var ys = pos(o.yield_MPa, '屈服强度 σs');
+    var beta = pos(o.beta == null ? 1 : o.beta, '屈强比修正系数 β');
+    var n = pos(o.safetyFactor == null ? 1.33 : o.safetyFactor, '安全系数 n');
+    var allow = ys / (beta * n);
+    var compFactor = num(o.compositeFactor == null ? 1 : o.compositeFactor) || 1;
+    return { yield_MPa: ys, tensile_MPa: num(o.tensile_MPa) || null,
+      yieldRatio: o.tensile_MPa ? ys / num(o.tensile_MPa) : null,
+      allowable_MPa: allow, compositeAllowable_MPa: allow * compFactor,
+      shearAllowable_MPa: num(o.shearAllowable_MPa) || allow / Math.sqrt(3) };
+  }
+
+  /* 风载（依据计算书 2.2.1/2.2.3）：工作风压 q=kq·q0（算例 kq=0.6、q0=250Pa）；
+   * 臂架风力 Fw=c·q·A；货物风力 Fq=kq载·(SWL+q)g（算例系数 37 N/kN，用户可调）。 */
+  function windLoad(o) {
+    var q = num(o.windFactor == null ? 0.6 : o.windFactor) * Math.max(0, num(o.windPressure_Pa));
+    var c = num(o.windCoeff == null ? 1.6 : o.windCoeff);
+    var load_kN = Math.max(0, num(o.load_kN));
+    return { workingPressure_Pa: q,
+      boomWindForce_kN: c * q * Math.max(0, num(o.boomArea_m2)) / 1000,
+      towerWindForce_kN: c * q * Math.max(0, num(o.towerArea_m2)) / 1000,
+      loadWindForce_kN: num(o.loadWindCoeff_N_per_kN == null ? 37 : o.loadWindCoeff_N_per_kN) * load_kN / 1000 };
+  }
+
+  /* 载荷组合设计载荷（2.2.2 工况Ⅰ/Ⅱ/Ⅳ的垂向口径汇总，水平分量见回转/几何模块）：
+   * Ⅰ/Ⅱ 起升设计载荷 φd·φh·(SWL+q)g（φd 是否乘由 phiDMode 控制，默认乘总载荷）；
+   * Ⅳ 试验载荷 k试·(SWL+q)g（k试用户填，算例 1.5）；自重 k1·G。 */
+  function loadCombination(o) {
+    var g = num(o.g, G_DEFAULT) || G_DEFAULT;
+    var load_kN = (pos(o.swl_t, 'SWL') + Math.max(0, num(o.rigging_t))) * g;
+    var phiH = pos(o.phiH == null ? 1.1 : o.phiH, 'φh'), phiD = pos(o.phiD == null ? 1 : o.phiD, 'φd');
+    var k1 = pos(o.k1 == null ? 1 : o.k1, 'k1');
+    var wind = windLoad(Object.assign({}, o, { load_kN: load_kN }));
+    return { load_kN: load_kN,
+      caseI_kN: phiD * phiH * load_kN,
+      caseII_kN: phiD * phiH * load_kN,
+      caseIV_kN: pos(o.testFactor == null ? 1.5 : o.testFactor, '试验超载系数') * load_kN,
+      selfWeightDesign_kN: k1 * Math.max(0, num(o.selfWeight_kN)),
+      wind: wind,
+      note: '工况Ⅱ另含倾斜/惯性/风载水平分量（回转与几何模块）；αCZ×ΨCZ 不与 φh/φd 叠加' };
+  }
+
+  /* 截面特性（通用公式）：box 箱型（b 宽/h 高/tt 上翼缘/tb 下翼缘/ts 单侧腹板，mm）、
+   * tube 圆管（D 外径/t 壁厚）、solidRound 实心圆（d）、rect 矩形（b/h）。
+   * Ix 为绕水平形心轴（竖向弯曲）、Wx=Ix/(h/2)；Iy/Wy 为侧向。A/I/W 回归见测试。 */
+  function sectionProperties(o) {
+    var type = o.type || 'box', A, Ix, Iy, h, b;
+    if (type === 'box') {
+      b = pos(o.width_mm, '截面宽 b'); h = pos(o.height_mm, '截面高 h');
+      var tt = pos(o.topThickness_mm, '上翼缘厚'), tb = pos(o.bottomThickness_mm == null ? tt : o.bottomThickness_mm, '下翼缘厚');
+      var ts = pos(o.webThickness_mm, '腹板厚');
+      var bi = b - 2 * ts, hi = h - tt - tb;
+      if (!(bi > 0 && hi > 0)) throw new Error('箱型截面内空尺寸必须为正（板厚过大）');
+      A = b * h - bi * hi;
+      // 形心偏移（上下翼缘不等厚时）：以底边为基准
+      var yBar = (b * tb * tb / 2 + 2 * ts * hi * (tb + hi / 2) + b * tt * (h - tt / 2)) / A;
+      // 平行轴定理：外矩形减内矩形（内矩形形心 y=tb+hi/2）
+      Ix = (b * Math.pow(h, 3) / 12 + b * h * Math.pow(h / 2 - yBar, 2)) -
+           (bi * Math.pow(hi, 3) / 12 + bi * hi * Math.pow(tb + hi / 2 - yBar, 2));
+      Iy = (h * Math.pow(b, 3) - hi * Math.pow(bi, 3)) / 12;
+      var WxTop = Ix / (h - yBar), WxBot = Ix / yBar;
+      return { type: type, area_mm2: A, Ix_mm4: Ix, Iy_mm4: Iy,
+        Wx_mm3: Math.min(WxTop, WxBot), WxTop_mm3: WxTop, WxBottom_mm3: WxBot,
+        Wy_mm3: Iy / (b / 2), rx_mm: Math.sqrt(Ix / A), ry_mm: Math.sqrt(Iy / A),
+        centroidFromBottom_mm: yBar, height_mm: h, width_mm: b };
+    }
+    if (type === 'tube') {
+      var D = pos(o.diameter_mm, '外径 D'), t = pos(o.thickness_mm, '壁厚 t');
+      var d = D - 2 * t; if (!(d > 0)) throw new Error('圆管内径必须为正');
+      A = Math.PI / 4 * (D * D - d * d);
+      Ix = Iy = Math.PI / 64 * (Math.pow(D, 4) - Math.pow(d, 4));
+      return { type: type, area_mm2: A, Ix_mm4: Ix, Iy_mm4: Iy, Wx_mm3: Ix / (D / 2), Wy_mm3: Iy / (D / 2),
+        rx_mm: Math.sqrt(Ix / A), ry_mm: Math.sqrt(Iy / A), height_mm: D, width_mm: D, innerDiameter_mm: d };
+    }
+    if (type === 'solidRound') {
+      var dd = pos(o.diameter_mm, '直径 d');
+      A = Math.PI * dd * dd / 4; Ix = Iy = Math.PI * Math.pow(dd, 4) / 64;
+      return { type: type, area_mm2: A, Ix_mm4: Ix, Iy_mm4: Iy, Wx_mm3: Ix / (dd / 2), Wy_mm3: Iy / (dd / 2),
+        rx_mm: Math.sqrt(Ix / A), ry_mm: Math.sqrt(Iy / A), height_mm: dd, width_mm: dd };
+    }
+    if (type === 'rect') {
+      b = pos(o.width_mm, '截面宽 b'); h = pos(o.height_mm, '截面高 h');
+      A = b * h; Ix = b * Math.pow(h, 3) / 12; Iy = h * Math.pow(b, 3) / 12;
+      return { type: type, area_mm2: A, Ix_mm4: Ix, Iy_mm4: Iy, Wx_mm3: Ix / (h / 2), Wy_mm3: Iy / (b / 2),
+        rx_mm: Math.sqrt(Ix / A), ry_mm: Math.sqrt(Iy / A), height_mm: h, width_mm: b };
+    }
+    throw new Error('未知截面型式：' + type);
+  }
+
+  /* 构件强度+屈曲（塔身/前臂架/主臂架/基柱通用）：
+   * σ弯=M/Wx（+My/Wy），σ轴=N/A（N 压为正），σ正=σ弯+|σ轴|（最不利纤维），
+   * τ=V/A（依据计算书口径，平均剪应力），σcp=√(σ正²+3τ²)，利用率=σcp/[σ]复合；
+   * 整体屈曲：λ=μL/r（r 取小值或指定轴），欧拉 σE=π²E/λ²，
+   * 折减临界 σcr：σE>0.75σs 时 σs(1−σs/(5.35σE))（依据 2.8.1.2 折减式），
+   * 屈曲许用 [σcr]=σcr/n屈曲，校核 σ轴压+σ弯 ≤ [σcr]（压弯保守口径，注明）。
+   * section 可传 sectionProperties 结果，或直接给 area_mm2/Wx_mm3 覆盖（图纸截面）。 */
+  function memberCheck(o) {
+    var sec = o.section || (o.area_mm2 && o.Wx_mm3 ? { rx_mm: o.radiusGyration_mm, ry_mm: o.radiusGyration_mm } : sectionProperties(o));
+    var A = pos(o.area_mm2 || sec.area_mm2, '截面积 A');
+    var Wx = pos(o.Wx_mm3 || sec.Wx_mm3, '抗弯模量 Wx');
+    var Wy = num(o.Wy_mm3 || sec.Wy_mm3);
+    var N = num(o.axial_kN), M = num(o.moment_kNm), My = num(o.momentY_kNm), V = num(o.shear_kN);
+    var allow = pos(o.allowable_MPa, '许用应力 [σ]');
+    var compAllow = num(o.compositeAllowable_MPa) || allow;
+    var sigmaBend = Math.abs(M) * 1e6 / Wx + (Wy > 0 ? Math.abs(My) * 1e6 / Wy : 0);
+    var sigmaAxial = N * 1000 / A;
+    var sigmaNormal = sigmaBend + Math.abs(sigmaAxial);
+    var tau = Math.abs(V) * 1000 / A;
+    var sigmaCp = Math.sqrt(sigmaNormal * sigmaNormal + 3 * tau * tau);
+    var r = { section: sec, area_mm2: A, Wx_mm3: Wx, sigmaBend_MPa: sigmaBend,
+      sigmaAxial_MPa: sigmaAxial, sigmaNormal_MPa: sigmaNormal, tau_MPa: tau,
+      sigmaComposite_MPa: sigmaCp, utilization: sigmaCp / compAllow, checks: [] };
+    r.checks.push({ name: (o.name || '构件') + ' 复合应力 ≤ 许用应力', pass: sigmaCp <= compAllow, value: sigmaCp });
+    var L = num(o.length_mm);
+    if (L > 0) {
+      var mu = pos(o.mu == null ? 1 : o.mu, '长度系数 μ');
+      var radius = num(o.radiusGyration_mm) || Math.min(sec.rx_mm || Infinity, sec.ry_mm || Infinity);
+      if (!isFinite(radius)) throw new Error('屈曲校核需要回转半径（截面或用户填）');
+      var lambda = mu * L / radius;
+      var E = num(o.youngsModulus_MPa, 206000) || 206000;
+      var sigmaE = Math.PI * Math.PI * E / (lambda * lambda);
+      var ys = num(o.yield_MPa);
+      var sigmaCr = sigmaE;
+      if (ys > 0 && sigmaE > 0.75 * ys) sigmaCr = ys * (1 - ys / (5.35 * sigmaE));
+      var nBuck = pos(o.bucklingSafety == null ? 1.75 : o.bucklingSafety, '屈曲安全系数');
+      r.slenderness = lambda; r.eulerStress_MPa = sigmaE; r.criticalStress_MPa = sigmaCr;
+      r.bucklingAllowable_MPa = sigmaCr / nBuck;
+      r.stabilityFactor = ys > 0 ? Math.min(1, sigmaCr / ys) : null;
+      r.bucklingUtilization = sigmaNormal / r.bucklingAllowable_MPa;
+      r.checks.push({ name: (o.name || '构件') + ' 压弯应力 ≤ 屈曲许用应力', pass: sigmaNormal <= r.bucklingAllowable_MPa, value: sigmaNormal });
+    }
+    return r;
+  }
+
+  /* 悬臂隔离体弯矩（前/主臂架，依据 2.6.4/2.7.2）：
+   * Mmax=φd·(k1·Qi·Li + φh·Q·Lq)，RZ=φd·(k1·Qi+φh·Q)，RX=φh·S。 */
+  function cantileverLoad(o) {
+    var Qi = Math.max(0, num(o.selfWeight_kN)), Q = Math.max(0, num(o.load_kN));
+    var phiH = pos(o.phiH == null ? 1.1 : o.phiH, 'φh'), phiD = pos(o.phiD == null ? 1 : o.phiD, 'φd');
+    var k1 = pos(o.k1 == null ? 1 : o.k1, 'k1');
+    return { moment_kNm: phiD * (k1 * Qi * num(o.selfCgDist_m) + phiH * Q * num(o.loadDist_m)),
+      vertical_kN: phiD * (k1 * Qi + phiH * Q),
+      axial_kN: phiH * Math.max(0, num(o.ropeTension_kN == null ? Q : o.ropeTension_kN)) };
+  }
+
+  /* 薄板局部屈曲（塔身背/前板，依据 2.5.3：kc=7.59/(φ+1.1)，φ 应力分布系数）：
+   * σcr=kc·π²E/(12(1−ν²))·(t/b)²（通用板屈曲公式）；折减与许用同 memberCheck 口径。 */
+  function plateBuckling(o) {
+    var t = pos(o.thickness_mm, '板厚 t'), b = pos(o.width_mm, '受压板宽 b');
+    var kc = o.kc != null ? pos(o.kc, 'kc') : 7.59 / (num(o.stressRatio_phi == null ? 1 : o.stressRatio_phi) + 1.1);
+    var E = num(o.youngsModulus_MPa, 206000) || 206000;
+    var nu = num(o.poisson == null ? 0.3 : o.poisson);
+    var sigmaCr = kc * Math.PI * Math.PI * E / (12 * (1 - nu * nu)) * Math.pow(t / b, 2);
+    var ys = num(o.yield_MPa), sigmaRed = sigmaCr;
+    if (ys > 0 && sigmaCr > 0.75 * ys) sigmaRed = ys * (1 - ys / (5.35 * sigmaCr));
+    var n = pos(o.safetyFactor == null ? 1.33 : o.safetyFactor, '安全系数');
+    var r = { kc: kc, criticalStress_MPa: sigmaCr, reducedCriticalStress_MPa: sigmaRed,
+      allowable_MPa: sigmaRed / n, checks: [] };
+    if (o.appliedStress_MPa != null) {
+      r.utilization = num(o.appliedStress_MPa) / r.allowable_MPa;
+      r.checks.push({ name: '板局部屈曲：压应力 ≤ 折减临界许用', pass: num(o.appliedStress_MPa) <= r.allowable_MPa, value: num(o.appliedStress_MPa) });
+    }
+    return r;
+  }
+
+  /* 圆筒壳屈曲（基柱，依据 2.8.1.2）：f=25σs/E，t/R<f 时作稳定性分析；
+   * σccr=0.2·E·t/R（R 中面半径），>0.75σs 时折减 σccr1=σs(1−σs/(5.35σccr))，
+   * 屈曲许用 [σcr]=σccr1/n。注：依据算例 σccr/σccr1 数值与公式代入不一致，见缺口清单。 */
+  function shellBuckling(o) {
+    var ys = pos(o.yield_MPa, 'σs'), E = num(o.youngsModulus_MPa, 206000) || 206000;
+    var t = pos(o.thickness_mm, '壁厚 t');
+    var R = o.meanRadius_mm ? pos(o.meanRadius_mm, '中面半径 R')
+      : (pos(o.diameter_mm, '外径 D') - t) / 2;
+    var f = 25 * ys / E, ratio = t / R;
+    var sigmaCcr = 0.2 * E * t / R;
+    var sigmaRed = sigmaCcr > 0.75 * ys ? ys * (1 - ys / (5.35 * sigmaCcr)) : sigmaCcr;
+    var n = pos(o.safetyFactor == null ? 1.75 : o.safetyFactor, '安全系数 n');
+    var r = { f: f, thicknessRatio: ratio, needStabilityCheck: ratio < f,
+      criticalStress_MPa: sigmaCcr, reducedCriticalStress_MPa: sigmaRed,
+      bucklingAllowable_MPa: sigmaRed / n, meanRadius_mm: R, checks: [] };
+    if (o.appliedStress_MPa != null) {
+      r.utilization = num(o.appliedStress_MPa) / r.bucklingAllowable_MPa;
+      r.checks.push({ name: '基柱压弯应力 ≤ 屈曲许用应力', pass: num(o.appliedStress_MPa) <= r.bucklingAllowable_MPa, value: num(o.appliedStress_MPa) });
+    }
+    return r;
+  }
+
+  /* 销轴/支撑轴（2.9.1/2.9.2/2.11）：A=πd²/4，W=πd³/32，σ=M/W，τ=N/A，
+   * σcp=√(σ²+3τ²)；弯矩可直接填 moment_kNm，或简支集中载荷 M=F·L/4；
+   * 支撑板挤压 σj=R/(d·B·板数)。许用由用户按材料填（算例轴 [σ]=σs/1.5）。 */
+  function pinCheck(o) {
+    var d = pos(o.diameter_mm, '轴径 d');
+    var A = Math.PI * d * d / 4, W = Math.PI * Math.pow(d, 3) / 32;
+    var M = o.moment_kNm != null ? num(o.moment_kNm)
+      : num(o.load_kN) * num(o.span_mm) / 1000 / 4;
+    var N = num(o.reaction_kN == null ? num(o.load_kN) / 2 : o.reaction_kN);
+    var sigma = Math.abs(M) * 1e6 / W, tau = Math.abs(N) * 1000 / A;
+    var sigmaCp = Math.sqrt(sigma * sigma + 3 * tau * tau);
+    var r = { area_mm2: A, modulus_mm3: W, moment_kNm: M, reaction_kN: N,
+      sigma_MPa: sigma, tau_MPa: tau, sigmaComposite_MPa: sigmaCp, checks: [] };
+    if (o.allowable_MPa) {
+      r.utilization = sigmaCp / num(o.allowable_MPa);
+      r.checks.push({ name: (o.name || '销轴') + ' 复合应力 ≤ 许用应力', pass: sigmaCp <= num(o.allowable_MPa), value: sigmaCp });
+    }
+    if (o.plateThickness_mm) {
+      var plates = Math.max(1, num(o.plateCount, 1));
+      r.plateBearing_MPa = Math.abs(N) * 1000 / (d * num(o.plateThickness_mm) * plates);
+      if (o.plateAllowable_MPa) {
+        r.plateUtilization = r.plateBearing_MPa / num(o.plateAllowable_MPa);
+        r.checks.push({ name: (o.name || '销轴') + ' 支撑板挤压应力 ≤ 许用挤压应力', pass: r.plateBearing_MPa <= num(o.plateAllowable_MPa), value: r.plateBearing_MPa });
+      }
+    }
+    return r;
+  }
+
+  /* 臂架轴承（2.10）：摆动近似静载，静载安全系数 n=C0/P0；动载额定比对 C/P。
+   * 当量载荷 P0=载荷系数×实际载荷（系数用户填，默认 1）。 */
+  function bearingCheck(o) {
+    var P = pos(o.load_kN, '轴承载荷') * pos(o.loadFactor == null ? 1 : o.loadFactor, '载荷系数');
+    var r = { equivalentLoad_kN: P, checks: [] };
+    if (o.ratedStatic_kN) {
+      r.staticSafety = num(o.ratedStatic_kN) / P;
+      var req = num(o.safetyRequired == null ? 2.5 : o.safetyRequired);
+      r.checks.push({ name: '轴承静载安全系数 ≥ ' + req, pass: r.staticSafety >= req, value: r.staticSafety });
+    }
+    if (o.ratedDynamic_kN) r.dynamicRatio = num(o.ratedDynamic_kN) / P;
+    return r;
+  }
+
   return { daf: daf, constantTension: constantTension, hoist: hoist, cylinder: cylinder,
     cylinderGeometry: cylinderGeometry, slew: slew, slewDrive: slewDrive, boltCheck: boltCheck,
-    powerPump: powerPump, G_DEFAULT: G_DEFAULT };
+    powerPump: powerPump, materialAllowable: materialAllowable, windLoad: windLoad,
+    loadCombination: loadCombination, sectionProperties: sectionProperties, memberCheck: memberCheck,
+    cantileverLoad: cantileverLoad, plateBuckling: plateBuckling, shellBuckling: shellBuckling,
+    pinCheck: pinCheck, bearingCheck: bearingCheck, G_DEFAULT: G_DEFAULT };
 });

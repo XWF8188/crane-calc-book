@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>crane-calc-book · 海工吊/船吊计算书生成器（一期）</title>
+<title>crane-calc-book · 海工吊/船吊计算书生成器（一/二期）</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="no-print">
   <h1>海工吊 / 船吊计算书生成器</h1>
-  <p class="sub">crane-calc-book · 一期（DAF + 起升 + 油缸几何推力 + 回转 + 电机液压泵）· 静态网页，参数只在本机浏览器计算，不上传。</p>
+  <p class="sub">crane-calc-book · 一/二期（DAF + 机构液压 + 结构与零件强度）· 静态网页，参数只在本机浏览器计算，不上传。</p>
   <p class="warn">免责声明：本工具为初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审。规范只引条款号，送审以持证规范原文与厂家计算书为准。</p>
 </header>
 
@@ -158,6 +158,127 @@
     <label>恒张力效率<input name="ctEta" type="number" step="any" value="0.8"></label>
   </fieldset>
 
+
+  <fieldset><legend>9. 结构材料与载荷组合（2.1 / 2.2）</legend>
+    <label>材料牌号（选填）<input name="matGrade" value="Q355D（示例）"></label>
+    <label>屈服强度 σs (MPa)<input name="matYield" type="number" step="any" value="345"></label>
+    <label>抗拉强度 σb (MPa)<input name="matTensile" type="number" step="any" value="470"></label>
+    <label>屈强比修正 β<input name="matBeta" type="number" step="any" value="1.045"></label>
+    <label>安全系数 n<input name="matN" type="number" step="any" value="1.33"></label>
+    <label>复合应力许用倍数<input name="matCompFactor" type="number" step="any" value="1"></label>
+    <label>弹性模量 E (MPa)<input name="matE" type="number" step="any" value="206000"></label>
+    <label>结构动载系数 φh<input name="strPhiH" type="number" step="any" value="1.1"></label>
+    <label>结构作业系数 φd<input name="strPhiD" type="number" step="any" value="1.05"></label>
+    <label>质量载荷系数 k1<input name="strK1" type="number" step="any" value="1"></label>
+    <label>试验超载系数（工况Ⅳ）<input name="strTestFactor" type="number" step="any" value="1.5"></label>
+    <label>工作风压系数（q=k·q0）<input name="strWindFactor" type="number" step="any" value="0.6"></label>
+    <label>货物风载系数 (N/kN)<input name="strLoadWindCoeff" type="number" step="any" value="37"></label>
+    <label>屈曲安全系数 n屈曲<input name="strBuckleN" type="number" step="any" value="1.75"></label>
+    <p class="hint">口径：结构强度按工况Ⅰ（无风动载）/Ⅱ（动载+风载）/Ⅳ（静载试验）以 φh/φd/k1 计入；一期 DAF 的 αCZ×ΨCZ 为另一套总倍数口径，不与 φh/φd 相乘叠加。若按 αCZ×ΨCZ 校核，把等效总倍数填入 φh 并令 φd=1 并注明。许用应力 [σ]=σs/(β·n)。</p>
+  </fieldset>
+
+  <fieldset><legend>10. 塔身（2.5；N/M/V 自动取回转 Gp/倾覆力矩/H）</legend>
+    <label>截面型式<select name="towerSecType"><option value="box">箱型</option><option value="tube">圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
+    <label>截面宽 b (mm)<input name="towerB" type="number" step="any" value="1820"></label>
+    <label>截面高 h (mm)<input name="towerH" type="number" step="any" value="1730"></label>
+    <label>上翼缘厚 (mm)<input name="towerTt" type="number" step="any" value="20"></label>
+    <label>下翼缘厚 (mm)<input name="towerTb" type="number" step="any" value="20"></label>
+    <label>腹板厚（单侧）(mm)<input name="towerTs" type="number" step="any" value="12"></label>
+    <label>圆管外径 D (mm)<input name="towerD" type="number" step="any" value="0"></label>
+    <label>圆管壁厚 t (mm)<input name="towerT" type="number" step="any" value="0"></label>
+    <label>构件计算长度 L (mm)<input name="towerLen" type="number" step="any" value="6000"></label>
+    <label>长度系数 μ<input name="towerMu" type="number" step="any" value="1"></label>
+    <label>轴力覆盖 N (kN，压正，0=自动）<input name="towerAxial" type="number" step="any" value="0"></label>
+    <label>弯矩覆盖 M (kN·m，0=自动）<input name="towerMoment" type="number" step="any" value="0"></label>
+    <label>剪力覆盖 V (kN，0=自动）<input name="towerShear" type="number" step="any" value="0"></label>
+    <label>受压板厚 t (mm)<input name="towerPlateT" type="number" step="any" value="20"></label>
+    <label>受压板宽 b (mm)<input name="towerPlateB" type="number" step="any" value="865"></label>
+    <label>应力分布系数 φ<input name="towerPlatePhi" type="number" step="any" value="1"></label>
+  </fieldset>
+
+
+  <fieldset><legend>11. 前臂架（2.6，悬臂隔离体）</legend>
+    <label>截面型式<select name="frontSecType"><option value="box">箱型</option><option value="tube">圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
+    <label>截面宽 b (mm)<input name="frontB" type="number" step="any" value="913"></label>
+    <label>截面高 h (mm)<input name="frontH" type="number" step="any" value="1068"></label>
+    <label>上翼缘厚 (mm)<input name="frontTt" type="number" step="any" value="16"></label>
+    <label>下翼缘厚 (mm)<input name="frontTb" type="number" step="any" value="16"></label>
+    <label>腹板厚（单侧）(mm)<input name="frontTs" type="number" step="any" value="12"></label>
+    <label>圆管外径 D (mm)<input name="frontD" type="number" step="any" value="0"></label>
+    <label>圆管壁厚 t (mm)<input name="frontT" type="number" step="any" value="0"></label>
+    <label>构件计算长度 L (mm)<input name="frontLen" type="number" step="any" value="13527"></label>
+    <label>长度系数 μ<input name="frontMu" type="number" step="any" value="0.7"></label>
+    <label>轴力覆盖 N (kN，压正，0=自动）<input name="frontAxial" type="number" step="any" value="0"></label>
+    <label>弯矩覆盖 M (kN·m，0=自动）<input name="frontMoment" type="number" step="any" value="0"></label>
+    <label>剪力覆盖 V (kN，0=自动）<input name="frontShear" type="number" step="any" value="0"></label>
+    <label>隔离体自重 Qi (kN)<input name="frontQi" type="number" step="any" value="57.2"></label>
+    <label>隔离体重心至截面 Li (m)<input name="frontLi" type="number" step="any" value="6.771"></label>
+    <label>吊点载荷 Q (kN)<input name="frontQ" type="number" step="any" value="68.6"></label>
+    <label>吊点至截面 Lq (m)<input name="frontLq" type="number" step="any" value="10.647"></label>
+    <label>起升绳拉力 S (kN)<input name="frontS" type="number" step="any" value="68.6"></label>
+  </fieldset>
+
+
+  <fieldset><legend>11b. 主臂架（2.7，悬臂隔离体）</legend>
+    <label>截面型式<select name="mainSecType"><option value="box">箱型</option><option value="tube">圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
+    <label>截面宽 b (mm)<input name="mainB" type="number" step="any" value="1890"></label>
+    <label>截面高 h (mm)<input name="mainH" type="number" step="any" value="2050"></label>
+    <label>上翼缘厚 (mm)<input name="mainTt" type="number" step="any" value="16"></label>
+    <label>下翼缘厚 (mm)<input name="mainTb" type="number" step="any" value="16"></label>
+    <label>腹板厚（单侧）(mm)<input name="mainTs" type="number" step="any" value="12"></label>
+    <label>圆管外径 D (mm)<input name="mainD" type="number" step="any" value="0"></label>
+    <label>圆管壁厚 t (mm)<input name="mainT" type="number" step="any" value="0"></label>
+    <label>构件计算长度 L (mm)<input name="mainLen" type="number" step="any" value="24000"></label>
+    <label>长度系数 μ<input name="mainMu" type="number" step="any" value="0.7"></label>
+    <label>轴力覆盖 N (kN，压正，0=自动）<input name="mainAxial" type="number" step="any" value="0"></label>
+    <label>弯矩覆盖 M (kN·m，0=自动）<input name="mainMoment" type="number" step="any" value="0"></label>
+    <label>剪力覆盖 V (kN，0=自动）<input name="mainShear" type="number" step="any" value="0"></label>
+    <label>隔离体自重 Qi (kN，含前臂架）<input name="mainQi" type="number" step="any" value="310"></label>
+    <label>隔离体重心至截面 Li (m)<input name="mainLi" type="number" step="any" value="14.526"></label>
+    <label>吊点载荷 Q (kN)<input name="mainQ" type="number" step="any" value="49"></label>
+    <label>吊点至截面 Lq (m)<input name="mainLq" type="number" step="any" value="28.219"></label>
+    <label>起升绳拉力 S (kN)<input name="mainS" type="number" step="any" value="49"></label>
+  </fieldset>
+
+
+  <fieldset><legend>12. 基柱（2.8，圆筒壳屈曲；N/M/V 自动取回转 Gp/倾覆力矩/H）</legend>
+    <label>截面型式<select name="baseSecType"><option value="box">箱型</option><option value="tube" selected>圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
+    <label>截面宽 b (mm)<input name="baseB" type="number" step="any" value="2780"></label>
+    <label>截面高 h (mm)<input name="baseH" type="number" step="any" value="2780"></label>
+    <label>上翼缘厚 (mm)<input name="baseTt" type="number" step="any" value="25"></label>
+    <label>下翼缘厚 (mm)<input name="baseTb" type="number" step="any" value="25"></label>
+    <label>腹板厚（单侧）(mm)<input name="baseTs" type="number" step="any" value="25"></label>
+    <label>圆管外径 D (mm)<input name="baseD" type="number" step="any" value="2780"></label>
+    <label>圆管壁厚 t (mm)<input name="baseT" type="number" step="any" value="25"></label>
+    <label>构件计算长度 L (mm)<input name="baseLen" type="number" step="any" value="2580"></label>
+    <label>长度系数 μ<input name="baseMu" type="number" step="any" value="1"></label>
+    <label>轴力覆盖 N (kN，压正，0=自动）<input name="baseAxial" type="number" step="any" value="0"></label>
+    <label>弯矩覆盖 M (kN·m，0=自动）<input name="baseMoment" type="number" step="any" value="0"></label>
+    <label>剪力覆盖 V (kN，0=自动）<input name="baseShear" type="number" step="any" value="0"></label>
+  </fieldset>
+
+  <fieldset><legend>13. 主要零件与轴承（2.9 / 2.10 / 2.11）</legend>
+    <label>轴材料屈服 σs (MPa)<input name="shaftYield" type="number" step="any" value="800"></label>
+    <label>轴安全系数 n<input name="shaftN" type="number" step="any" value="1.5"></label>
+    <label>支撑板许用挤压 [σj] (MPa)<input name="plateAllow" type="number" step="any" value="226"></label>
+    <label>臂架支撑轴径 (mm)<input name="pinSupD" type="number" step="any" value="200"></label>
+    <label>支撑轴支反力 Nmax (kN)<input name="pinSupR" type="number" step="any" value="560"></label>
+    <label>支撑轴最大弯矩 (kN·m)<input name="pinSupM" type="number" step="any" value="76.987"></label>
+    <label>支撑座侧板厚 B (mm)<input name="pinSupPlateB" type="number" step="any" value="40"></label>
+    <label>支撑座侧板数<input name="pinSupPlateN" type="number" step="any" value="2"></label>
+    <label>滑轮轴径 (mm)<input name="pinSheaveD" type="number" step="any" value="170"></label>
+    <label>滑轮轴载荷 F (kN，0=2×Smax）<input name="pinSheaveF" type="number" step="any" value="490"></label>
+    <label>滑轮轴支承跨距 (mm)<input name="pinSheaveSpan" type="number" step="any" value="196"></label>
+    <label>滑轮支撑板厚 B (mm)<input name="pinSheavePlateB" type="number" step="any" value="40"></label>
+    <label>臂架轴承载荷 (kN，0=支撑轴反力）<input name="bearingLoad" type="number" step="any" value="559.9"></label>
+    <label>轴承额定静载荷 C0 (kN)<input name="bearingRatedStatic" type="number" step="any" value="10600"></label>
+    <label>轴承额定动载荷 C (kN)<input name="bearingRatedDyn" type="number" step="any" value="1630"></label>
+    <label>轴承静载安全系数要求<input name="bearingReq" type="number" step="any" value="2.5"></label>
+    <label>变幅油缸轴径 (mm)<input name="cylPinD" type="number" step="any" value="180"></label>
+    <label>油缸轴支承跨距 (mm)<input name="cylPinSpan" type="number" step="any" value="70"></label>
+    <label>油缸支撑座侧板厚 B (mm)<input name="cylPinPlateB" type="number" step="any" value="50"></label>
+    <p class="hint">油缸轴载荷自动取控制油缸单缸推力（几何 Tmax 或手动覆盖 ÷ 缸数），简支集中载荷 M=F·L/4；臂架轴承为摆动近似静载校核。</p>
+  </fieldset>
   <div class="actions">
     <button type="button" id="btnCalc">计算并生成计算书</button>
     <button type="button" id="btnPrint">打印 / 另存 PDF</button>
@@ -169,7 +290,7 @@
 <section id="results" class="no-print"></section>
 <section id="book"></section>
 </main>
-<footer class="no-print"><p>crane-calc-book 一期 · 未完成项（结构强度、搁置状态等二/三期）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
+<footer class="no-print"><p>crane-calc-book 一/二期 · 未完成项（搁置状态等三期）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
 <script src="js/calc.js"></script>
 <script src="js/app.js"></script>
 </body>
