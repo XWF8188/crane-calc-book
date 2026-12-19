@@ -25,3 +25,38 @@ th{background:#eaf3ee}.pass{color:var(--ok);font-weight:700}.fail{color:var(--ba
   #book .cover{page-break-after:always}#book h3{page-break-before:always}
   @page{size:A4;margin:18mm 16mm}
 }
+fieldset.basic{border:2px solid var(--acc);background:#fbfefc}
+button.primary{font-size:17px;padding:14px 26px;font-weight:700}
+button.secondary{background:#fff;color:var(--acc);border:1px solid var(--acc)}
+details.advanced{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:6px 14px}
+details.advanced>summary{cursor:pointer;font-weight:700;color:var(--acc);padding:10px 0;font-size:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin:10px 0}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
+.card .k{color:var(--mut);font-size:13px}.card .v{font-size:22px;font-weight:700;color:var(--ink)}
+.card .u{color:var(--mut);font-size:13px}
+#diagrams .fig{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;margin:12px 0}
+#diagrams svg{width:100%;height:auto;display:block}
+fieldset .group{grid-column:1/-1;font-weight:700;color:var(--ink);margin:6px 0 0;border-bottom:1px dashed var(--line);padding-bottom:2px}
+details.common{background:#fffdf4;border:1px solid #e8c87a;border-radius:10px;margin:14px 0;padding:6px 14px}
+details.common>summary{cursor:pointer;font-weight:700;color:#8a6100;padding:10px 0;font-size:16px}
+fieldset.commonbox{border:0;margin:0;padding:6px 0 12px}
+#diagrams figure.fig{margin:12px 0}
+#diagrams figcaption{text-align:center;color:var(--mut);font-size:14px;padding:6px 0 2px}
+.err{white-space:pre-line}
+@media (max-width:640px){
+  header,main,footer{padding:12px}
+  h1{font-size:21px}
+  fieldset{grid-template-columns:1fr 1fr;padding:10px;gap:8px}
+  fieldset.basic{grid-template-columns:1fr 1fr}
+  label{font-size:12px}
+  input,select,textarea{font-size:16px;padding:9px 7px;width:100%}
+  .actions{position:sticky;bottom:0;background:var(--bg);padding:10px 0;z-index:5}
+  button.primary{flex:1 1 100%;font-size:18px;padding:15px}
+  button.secondary{flex:1 1 40%}
+  .cards{grid-template-columns:1fr 1fr}
+  .card .v{font-size:18px}
+  #book{padding:16px;overflow-x:auto}
+  #book table{min-width:560px}
+  table{font-size:13px}
+}
+@media (max-width:380px){fieldset,fieldset.basic{grid-template-columns:1fr}}

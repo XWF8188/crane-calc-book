@@ -3,43 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>crane-calc-book · 海工吊/船吊计算书生成器（一/二/三期）</title>
+<title>crane-calc-book · 海工吊/船吊计算书生成器</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="no-print">
   <h1>海工吊 / 船吊计算书生成器</h1>
-  <p class="sub">crane-calc-book · 一/二/三期（DAF + 机构液压 + 结构强度 + 搁置/载人/水下）· 静态网页，参数只在本机浏览器计算，不上传。</p>
+  <p class="sub">填基本参数 → 生成 Excel 计算书（封面/目录/参数表/第1–4章，公式联动、含示意图）。静态网页，参数只在本机浏览器计算，不上传。</p>
   <p class="warn">免责声明：本工具为初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审。规范只引条款号，送审以持证规范原文与厂家计算书为准。</p>
 </header>
 
 <main>
 <form id="params" class="no-print" autocomplete="off">
-  <fieldset><legend>1. 项目信息（匿名示例预填，可改）</legend>
+  <fieldset class="basic"><legend>基本参数（填这里即可生成完整计算书）</legend>
+    <p class="group">项目信息</p>
     <label>项目/船名（可空）<input name="project" value="示例项目"></label>
     <label>吊机型号（可空）<input name="model" value="示例折臂吊 A"></label>
     <label>型式<select name="type"><option>液压折臂式</option><option>液压伸缩臂式</option></select></label>
+    <label>计算书编号（可空）<input name="docNo" value=""></label>
+    <label>版本<input name="docVersion" value="A"></label>
     <label>编制<input name="author" value=""></label>
     <label>校对<input name="checker" value=""></label>
     <label>审核<input name="approver" value=""></label>
-  </fieldset>
-
-  <fieldset><legend>2. 基本技术数据</legend>
+    <p class="group">主要性能</p>
     <label>SWL (t)<input name="swl" type="number" step="any" value="40"></label>
     <label>对应幅度 R (m)<input name="radius" type="number" step="any" value="10"></label>
     <label>Rmin (m)<input name="rmin" type="number" step="any" value="5"></label>
     <label>Rmax (m)<input name="rmax" type="number" step="any" value="32"></label>
-    <label>起升速度 V (m/min)<input name="hoistSpeed" type="number" step="any" value="10"></label>
     <label>起升高度 Hmax (m)<input name="liftHeight" type="number" step="any" value="60"></label>
+    <label>起升速度 V (m/min)<input name="hoistSpeed" type="number" step="any" value="10"></label>
     <label>回转速度 (r/min)<input name="slewSpeed" type="number" step="any" value="0.5"></label>
     <label>主电机总功率 (kW)<input name="motorPower" type="number" step="any" value="220"></label>
+    <p class="group">作业条件与专项</p>
+    <label>海域<select name="area"><option value="offshore">近海</option><option value="harbour">港区/遮蔽</option></select></label>
+    <label>Hs (m)<input name="hs" type="number" step="any" value="1.5"></label>
+    <label>载荷表（每行 半径m,SWL t）<textarea name="chartCases" rows="6">11,50
+12,40
+15,30
+19.5,20
+27.5,10
+36,5</textarea></label>
+    <label class="check"><input name="optPersonnel" type="checkbox" checked> 载人核算</label>
+    <label class="check"><input name="optSubsea" type="checkbox" checked> 水下吊装</label>
+    <label class="check"><input name="optCT" type="checkbox" checked> 恒张力功率初筛（主动式）</label>
+    <p class="hint">多工况载荷表每行「半径m,SWL t」。其余参数为匿名模板默认值，在下方高级参数中可展开修改；生成后也可在 Excel「参数表」黄色单元格修改并自动联动。</p>
+  </fieldset>
+  <div class="actions">
+    <button type="button" id="btnExcel" class="primary">生成 Excel 计算书</button>
+    <button type="button" id="btnCalc" class="secondary">刷新预览摘要</button>
+    <button type="button" id="btnPrint" class="secondary">打印网页预览 / PDF</button>
+  </div>
+  <p id="err" class="err" role="alert"></p>
+  <details class="common" open>
+    <summary>常用参数（最可能与真实吊机不符，建议按图纸/厂家数据核对）</summary>
+    <fieldset class="commonbox"><legend>常用参数</legend>
+    <p class="hint">以下为模板默认值，若与实际吊机不符，计算结论会失真；请按图纸/厂家数据修改。其余参数在高级参数中。</p>
     <label>吊钩/索具重量 q (t)<input name="rigging" type="number" step="any" value="1.2"></label>
+    <label>倍率 mq<input name="falls" type="number" step="any" value="1"></label>
+    <label>钢丝绳破断拉力 (kN)<input name="ropeBreaking" type="number" step="any" value="2600"></label>
+    <label>绳径 ds (mm)<input name="ropeDia" type="number" step="any" value="48"></label>
+    <label>缸数<input name="cylCount" type="number" step="any" value="2"></label>
+    <label>设计压力 (bar)<input name="cylDesignP" type="number" step="any" value="250"></label>
+    <label>缸径 D (mm)<input name="cylBore" type="number" step="any" value="320"></label>
+    <label>杆径 d (mm)<input name="cylRod" type="number" step="any" value="250"></label>
+    <label>滚道直径 d0 (m)<input name="slewRaceDia" type="number" step="any" value="2.4"></label>
+    <label>支承许用轴向力 (kN，0=不校核）<input name="slewBearingFaAllow" type="number" step="any" value="2500"></label>
+    <label>支承许用倾覆力矩 (kN·m，0=不校核）<input name="slewBearingMAllow" type="number" step="any" value="12000"></label>
+    <label>材料牌号（选填）<input name="matGrade" value="Q355D（示例）"></label>
+    <label>屈服强度 σs (MPa)<input name="matYield" type="number" step="any" value="345"></label>
+    <label>塔身截面宽 b (mm)<input name="towerB" type="number" step="any" value="1820"></label>
+    <label>塔身截面高 h (mm)<input name="towerH" type="number" step="any" value="1730"></label>
+    <label>塔身上翼缘厚 (mm)<input name="towerTt" type="number" step="any" value="20"></label>
+    <label>塔身下翼缘厚 (mm)<input name="towerTb" type="number" step="any" value="20"></label>
+    <label>塔身腹板厚（单侧）(mm)<input name="towerTs" type="number" step="any" value="12"></label>
+    <label>主臂架截面宽 b (mm)<input name="mainB" type="number" step="any" value="1890"></label>
+    <label>主臂架截面高 h (mm)<input name="mainH" type="number" step="any" value="2050"></label>
+    <label>主臂架上翼缘厚 (mm)<input name="mainTt" type="number" step="any" value="16"></label>
+    <label>主臂架下翼缘厚 (mm)<input name="mainTb" type="number" step="any" value="16"></label>
+    <label>主臂架腹板厚（单侧）(mm)<input name="mainTs" type="number" step="any" value="12"></label>
+    <label>基柱圆管外径 D (mm)<input name="baseD" type="number" step="any" value="2780"></label>
+    <label>基柱圆管壁厚 t (mm)<input name="baseT" type="number" step="any" value="25"></label>
+    </fieldset>
+  </details>
+  <details id="advanced" class="advanced">
+    <summary>高级参数（模板默认值，可展开修改）</summary>
+  <fieldset><legend>1. 项目信息（匿名示例预填，可改）</legend>
+  </fieldset>
+
+  <fieldset><legend>2. 基本技术数据</legend>
     <label>g (m/s²)<input name="g" type="number" step="any" value="9.81"></label>
   </fieldset>
 
   <fieldset><legend>3. 作业条件与 DAF 口径</legend>
-    <label>海域<select name="area"><option value="offshore">近海</option><option value="harbour">港区/遮蔽</option></select></label>
-    <label>Hs (m)<input name="hs" type="number" step="any" value="1.5"></label>
     <label>αCZ 水上<input name="alphaAbove" type="number" step="any" value="1.30"></label>
     <label>αCZ 水下<input name="alphaBelow" type="number" step="any" value="2.00"></label>
     <label>αCZ 水下下限<input name="alphaBelowMin" type="number" step="any" value="2.00"></label>
@@ -51,12 +106,9 @@
   </fieldset>
 
   <fieldset><legend>4. 起升机构与液压参数</legend>
-    <label>倍率 mq<input name="falls" type="number" step="any" value="1"></label>
     <label>单滑轮效率 η<input name="sheaveEta" type="number" step="any" value="0.99"></label>
     <label>导向滑轮数 n<input name="guideSheaves" type="number" step="any" value="3"></label>
     <label>绳安全系数要求 η绳<input name="ropeSafetyReq" type="number" step="any" value="5"></label>
-    <label>钢丝绳破断拉力 (kN)<input name="ropeBreaking" type="number" step="any" value="2200"></label>
-    <label>绳径 ds (mm)<input name="ropeDia" type="number" step="any" value="48"></label>
     <label>直径比 e<input name="diaRatio" type="number" step="any" value="19"></label>
     <label>滑轮直径 (mm)<input name="sheaveDia" type="number" step="any" value="950"></label>
     <label>卷筒直径 Dj (mm)<input name="drumDia" type="number" step="any" value="1000"></label>
@@ -87,10 +139,6 @@
     <label>仰角扫描 αmax (°)<input name="geoAlphaMax" type="number" step="any" value="75"></label>
     <label>货物偏摆角 (°)<input name="geoSway" type="number" step="any" value="0"></label>
     <label>风载力矩 (kN·m，选填）<input name="geoWindMoment" type="number" step="any" value="0"></label>
-    <label>缸数<input name="cylCount" type="number" step="any" value="2"></label>
-    <label>设计压力 (bar)<input name="cylDesignP" type="number" step="any" value="250"></label>
-    <label>缸径 D (mm)<input name="cylBore" type="number" step="any" value="320"></label>
-    <label>杆径 d (mm)<input name="cylRod" type="number" step="any" value="240"></label>
     <label>伸出速度 (mm/s)<input name="cylVext" type="number" step="any" value="25"></label>
     <label>缩回速度 (mm/s)<input name="cylVret" type="number" step="any" value="35"></label>
     <label>屈曲计算长度 L (mm)<input name="cylBuckleL" type="number" step="any" value="9000"></label>
@@ -113,12 +161,9 @@
     <label>风力系数 C<input name="slewWindCoeff" type="number" step="any" value="1.6"></label>
     <label>迎风面积形心半径 (m)<input name="slewWindArm" type="number" step="any" value="6"></label>
     <label>启动/制动时间 (s)<input name="slewStartTime" type="number" step="any" value="6"></label>
-    <label>滚道直径 d0 (m)<input name="slewRaceDia" type="number" step="any" value="2.4"></label>
     <label>摩擦模型<select name="slewFrictionModel"><option value="simple">简式（f）</option><option value="rolling">滚动体正压力（μ/k）</option></select></label>
     <label>摩擦系数 f/μ<input name="slewFriction" type="number" step="any" value="0.005"></label>
     <label>工况系数 fs<input name="slewFs" type="number" step="any" value="1.5"></label>
-    <label>支承许用轴向力 (kN，0=不校核）<input name="slewBearingFaAllow" type="number" step="any" value="2500"></label>
-    <label>支承许用倾覆力矩 (kN·m，0=不校核）<input name="slewBearingMAllow" type="number" step="any" value="12000"></label>
     <label>联接螺栓数量<input name="slewBoltCount" type="number" step="any" value="84"></label>
     <label>螺栓节圆直径 (mm)<input name="slewBoltPitch" type="number" step="any" value="2300"></label>
     <label>螺栓保证载荷 (kN/只）<input name="slewBoltProof" type="number" step="any" value="500"></label>
@@ -150,9 +195,6 @@
   </fieldset>
 
   <fieldset><legend>8. 专项开关</legend>
-    <label class="check"><input name="optPersonnel" type="checkbox" checked> 载人核算</label>
-    <label class="check"><input name="optSubsea" type="checkbox" checked> 水下吊装</label>
-    <label class="check"><input name="optCT" type="checkbox" checked> 恒张力功率初筛（主动式）</label>
     <label>恒张力载荷 (t，0=用水下上限）<input name="ctLoad" type="number" step="any" value="0"></label>
     <label>补偿速度 (m/s)<input name="ctSpeed" type="number" step="any" value="0.5"></label>
     <label>恒张力效率<input name="ctEta" type="number" step="any" value="0.8"></label>
@@ -160,8 +202,6 @@
 
 
   <fieldset><legend>9. 结构材料与载荷组合（2.1 / 2.2）</legend>
-    <label>材料牌号（选填）<input name="matGrade" value="Q355D（示例）"></label>
-    <label>屈服强度 σs (MPa)<input name="matYield" type="number" step="any" value="345"></label>
     <label>抗拉强度 σb (MPa)<input name="matTensile" type="number" step="any" value="470"></label>
     <label>屈强比修正 β<input name="matBeta" type="number" step="any" value="1.045"></label>
     <label>安全系数 n<input name="matN" type="number" step="any" value="1.33"></label>
@@ -179,11 +219,6 @@
 
   <fieldset><legend>10. 塔身（2.5；N/M/V 自动取回转 Gp/倾覆力矩/H）</legend>
     <label>截面型式<select name="towerSecType"><option value="box">箱型</option><option value="tube">圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
-    <label>截面宽 b (mm)<input name="towerB" type="number" step="any" value="1820"></label>
-    <label>截面高 h (mm)<input name="towerH" type="number" step="any" value="1730"></label>
-    <label>上翼缘厚 (mm)<input name="towerTt" type="number" step="any" value="20"></label>
-    <label>下翼缘厚 (mm)<input name="towerTb" type="number" step="any" value="20"></label>
-    <label>腹板厚（单侧）(mm)<input name="towerTs" type="number" step="any" value="12"></label>
     <label>圆管外径 D (mm)<input name="towerD" type="number" step="any" value="0"></label>
     <label>圆管壁厚 t (mm)<input name="towerT" type="number" step="any" value="0"></label>
     <label>构件计算长度 L (mm)<input name="towerLen" type="number" step="any" value="6000"></label>
@@ -221,11 +256,6 @@
 
   <fieldset><legend>11b. 主臂架（2.7，悬臂隔离体）</legend>
     <label>截面型式<select name="mainSecType"><option value="box">箱型</option><option value="tube">圆管</option><option value="rect">矩形</option><option value="solidRound">实心圆</option></select></label>
-    <label>截面宽 b (mm)<input name="mainB" type="number" step="any" value="1890"></label>
-    <label>截面高 h (mm)<input name="mainH" type="number" step="any" value="2050"></label>
-    <label>上翼缘厚 (mm)<input name="mainTt" type="number" step="any" value="16"></label>
-    <label>下翼缘厚 (mm)<input name="mainTb" type="number" step="any" value="16"></label>
-    <label>腹板厚（单侧）(mm)<input name="mainTs" type="number" step="any" value="12"></label>
     <label>圆管外径 D (mm)<input name="mainD" type="number" step="any" value="0"></label>
     <label>圆管壁厚 t (mm)<input name="mainT" type="number" step="any" value="0"></label>
     <label>构件计算长度 L (mm)<input name="mainLen" type="number" step="any" value="24000"></label>
@@ -248,8 +278,6 @@
     <label>上翼缘厚 (mm)<input name="baseTt" type="number" step="any" value="25"></label>
     <label>下翼缘厚 (mm)<input name="baseTb" type="number" step="any" value="25"></label>
     <label>腹板厚（单侧）(mm)<input name="baseTs" type="number" step="any" value="25"></label>
-    <label>圆管外径 D (mm)<input name="baseD" type="number" step="any" value="2780"></label>
-    <label>圆管壁厚 t (mm)<input name="baseT" type="number" step="any" value="25"></label>
     <label>构件计算长度 L (mm)<input name="baseLen" type="number" step="any" value="2580"></label>
     <label>长度系数 μ<input name="baseMu" type="number" step="any" value="1"></label>
     <label>轴力覆盖 N (kN，压正，0=自动）<input name="baseAxial" type="number" step="any" value="0"></label>
@@ -281,12 +309,6 @@
   </fieldset>
 
   <fieldset><legend>14. 多工况载荷表 / 载人 / 水下深化（三期）</legend>
-    <label>载荷表（每行 半径m,SWL t）<textarea name="chartCases" rows="6">11,50
-12,40
-15,30
-19.5,20
-27.5,10
-36,5</textarea></label>
     <label>吊钩/索具重量 (t)<input name="chartHook" type="number" step="any" value="1.2"></label>
     <label>钢丝绳线密度 (kg/m)<input name="chartRopeDensity" type="number" step="any" value="8"></label>
     <label>水上放绳长度 (m)<input name="chartPaidAbove" type="number" step="any" value="60"></label>
@@ -331,19 +353,19 @@
     <label>支座侧板数<input name="stowPlateN" type="number" step="any" value="2"></label>
     <p class="hint">口径：q=0.613v²，F=C1·q·A；Q=(cosθ+a垂)mg；工况A Fx=a水·mg(+塔身风力)、Fy=sinθ·mg；工况B Fy=(sinθ+a水)mg+风力。风速/加速度/倾斜均可调，送审口径须厂家/船级社确认。</p>
   </fieldset>
-  <div class="actions">
-    <button type="button" id="btnCalc">计算并生成计算书</button>
-    <button type="button" id="btnPrint">打印 / 另存 PDF</button>
-    <button type="button" id="btnExcel">下载 Excel 核算表 (.xls)</button>
-  </div>
-  <p id="err" class="err" role="alert"></p>
+  </details>
 </form>
 
 <section id="results" class="no-print"></section>
+<section id="diagrams" class="no-print"></section>
+<details id="bookWrap" class="advanced"><summary>网页版计算书预览（辅助，完整成册以 Excel 为准）</summary>
 <section id="book"></section>
+</details>
 </main>
-<footer class="no-print"><p>crane-calc-book 一/二/三期 · 未完成项见 README 与 docs/公式出处与缺口清单.md。</p></footer>
+<footer class="no-print"><p>crane-calc-book · 未完成项见 README 与 docs/公式出处与缺口清单.md。</p></footer>
 <script src="js/calc.js"></script>
+<script src="js/diagrams.js"></script>
+<script src="js/xlsx-book.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

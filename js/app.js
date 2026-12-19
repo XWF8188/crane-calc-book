@@ -42,6 +42,62 @@ function readParams() {
   return p;
 }
 
+
+/* 参数校验：填错给中文报错，不生成坏文件。返回错误字符串数组。 */
+function validateParams(p) {
+  var errs = [];
+  function pos(key, label) { if (!(Number(p[key]) > 0)) errs.push(label + ' 必须为正数（当前：' + p[key] + '）'); }
+  function range(key, label, lo, hi) {
+    var v = Number(p[key]);
+    if (!(v >= lo && v <= hi)) errs.push(label + ' 应在 ' + lo + '–' + hi + ' 之间（当前：' + p[key] + '）');
+  }
+  pos('swl', 'SWL (t)'); pos('radius', '对应幅度 R (m)'); pos('rmin', 'Rmin (m)'); pos('rmax', 'Rmax (m)');
+  pos('liftHeight', '起升高度 (m)'); pos('hoistSpeed', '起升速度 (m/min)');
+  pos('slewSpeed', '回转速度 (r/min)'); pos('motorPower', '主电机总功率 (kW)');
+  range('hs', 'Hs (m)', 0, 15);
+  if (Number(p.rmin) >= Number(p.rmax)) errs.push('Rmin 必须小于 Rmax');
+  if (Number(p.radius) < Number(p.rmin) || Number(p.radius) > Number(p.rmax))
+    errs.push('对应幅度 R 应在 Rmin–Rmax 之间');
+  range('alphaAbove', 'αCZ 水上', 0.5, 4); range('alphaBelow', 'αCZ 水下', 0.5, 5);
+  range('psi', 'ΨCZ', 0.5, 2);
+  if (p.apiCv != null && p.apiCv !== '') range('apiCv', 'API Cv', 0.5, 5);
+  pos('falls', '倍率 mq'); range('sheaveEta', '单滑轮效率', 0.5, 1);
+  pos('ropeBreaking', '钢丝绳破断拉力 (kN)'); pos('ropeDia', '绳径 ds (mm)');
+  pos('cylBore', '油缸缸径 D (mm)'); pos('cylRod', '油缸杆径 d (mm)');
+  if (Number(p.cylRod) >= Number(p.cylBore)) errs.push('油缸杆径 d 必须小于缸径 D');
+  pos('cylCount', '缸数'); pos('cylDesignP', '油缸设计压力 (bar)');
+  pos('slewRaceDia', '回转滚道直径 d0 (m)');
+  pos('matYield', '材料屈服强度 σs (MPa)'); pos('matTensile', '材料抗拉强度 σb (MPa)');
+  if (Number(p.matTensile) < Number(p.matYield)) errs.push('抗拉强度 σb 不应小于屈服强度 σs');
+  ['tower', 'front', 'main', 'base'].forEach(function (pre) {
+    var nm = { tower: '塔身', front: '前臂架', main: '主臂架', base: '基柱' }[pre];
+    var type = p[pre + 'SecType'] || 'box';
+    if (type === 'tube') { pos(pre + 'D', nm + '圆管外径 D (mm)'); pos(pre + 'T', nm + '圆管壁厚 t (mm)');
+      if (2 * Number(p[pre + 'T']) >= Number(p[pre + 'D'])) errs.push(nm + '圆管壁厚 2t 必须小于外径 D'); }
+    else if (type === 'solidRound') pos(pre + 'D', nm + '实心圆直径 d (mm)');
+    else { pos(pre + 'B', nm + '截面宽 b (mm)'); pos(pre + 'H', nm + '截面高 h (mm)');
+      if (type === 'box') { pos(pre + 'Tt', nm + '上翼缘厚 (mm)'); pos(pre + 'Tb', nm + '下翼缘厚 (mm)');
+        pos(pre + 'Ts', nm + '腹板厚 (mm)');
+        if (2 * Number(p[pre + 'Ts']) >= Number(p[pre + 'B'])) errs.push(nm + '腹板厚 2ts 必须小于截面宽 b');
+        if (Number(p[pre + 'Tt']) + Number(p[pre + 'Tb']) >= Number(p[pre + 'H'])) errs.push(nm + '上下翼缘厚之和必须小于截面高 h'); } }
+    pos(pre + 'Len', nm + '构件计算长度 L (mm)');
+  });
+  if (Number(p.geoAlphaMin) > Number(p.geoAlphaMax)) errs.push('仰角扫描 αmin 不能大于 αmax');
+  range('geoAlphaMin', '仰角扫描 αmin (°)', -30, 90); range('geoAlphaMax', '仰角扫描 αmax (°)', -30, 90);
+  String(p.chartCases || '').split(/\n+/).map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (line) {
+    var parts = line.split(/[,，\s]+/).filter(Boolean);
+    if (parts.length < 2 || !(Number(parts[0]) > 0) || !(Number(parts[1]) > 0))
+      errs.push('载荷表每行应为「半径m,SWL t」且为正数：' + line);
+  });
+  if (!String(p.chartCases || '').trim()) errs.push('多工况载荷表不能为空（每行 半径m,SWL t）');
+  return errs;
+}
+function assertValid(p) {
+  var errs = validateParams(p);
+  if (errs.length) throw new Error('参数有误，请修改：\n' + errs.join('；'));
+}
+if (typeof window !== 'undefined') window.validateParams = validateParams;
+
 var lastRows = [];
 function compute(p) {
   var C = window.CraneCalc;
@@ -466,31 +522,87 @@ function bookHtml(p, r, rs) {
     (p.optPersonnel ? '载人时恒张力/过载保护默认停用锁定，环境限制以持证规范与厂家手册为准。' : '') + '</p>';
 }
 
+function allChecks(r) {
+  var st = r.structure, ph = r.phase3;
+  var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks, r.slew.checks, r.pump.checks,
+    st.tower.checks, st.towerPlate.checks, st.front.checks, st.main.checks, st.base.checks,
+    st.baseShell.checks, st.pinSup.checks, st.pinSheave.checks, st.bearing.checks, st.pinCyl.checks,
+    ph.personnel ? ph.personnel.checks : [],
+    ph.stowed ? ph.stowed.memberA.checks.concat(ph.stowed.memberB.checks, ph.stowed.support.checks) : []);
+  if (r.ct && r.ct.powerPass != null) all.push({ name: '恒张力补偿功率 ≤ 主电机总功率', pass: r.ct.powerPass });
+  return all;
+}
+function summaryHtml(p, r) {
+  var all = allChecks(r);
+  var ok = all.filter(function (c) { return c.pass; }).length;
+  var bad = all.filter(function (c) { return !c.pass; });
+  function card(k, v, u) { return '<div class="card"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) +
+    ' <span class="u">' + esc(u || '') + '</span></div></div>'; }
+  var html = '<h2>关键结论摘要（完整计算书点上方「生成 Excel 计算书」）</h2><div class="cards">' +
+    card('SWL / 幅度', fmt(p.swl, 1) + ' t @ ' + fmt(p.radius, 1) + ' m') +
+    card('折减系数 K', fmt(r.daf.K, 3)) +
+    (p.optSubsea ? card('水下 SWL 上限', fmt(r.daf.subseaSwlLimit_t, 1), 't') : '') +
+    (p.optPersonnel ? card('载人 SWL 上限', fmt(r.daf.personnelSwlLimit_t, 1), 't') : '') +
+    card('油缸采用推力', fmt(r.thrustUsed, 0), 'kN') +
+    card('倾覆力矩 M', fmt(r.slew.overturnMoment_kNm, 0), 'kN·m') +
+    card('同时功率 / 电机', fmt(r.pump.simultaneousPower_kW, 0) + ' / ' + fmt(p.motorPower, 0), 'kW') +
+    card('校核结论', ok + ' 满足 / ' + bad.length + ' 不满足') +
+    '</div>';
+  if (bad.length) html += '<p class="err">不满足项：' + bad.map(function (c) { return esc(c.name); }).join('；') + '</p>';
+  else html += '<p class="pass">全部校核项满足（初步核算，送审以持证规范与厂家计算书为准）。</p>';
+  return html;
+}
+function diagramsHtml(p, r) {
+  if (!window.CraneDiagrams) return '';
+  return '<h2>参数化示意图（随参数变，Excel 内同步嵌入）</h2>' +
+    window.CraneDiagrams.allDiagrams(p, r).map(function (d) {
+      return '<figure class="fig">' + d.svg + '<figcaption>' + esc(d.figNo + '  ' + d.title) + '</figcaption></figure>';
+    }).join('');
+}
+
 function run() {
   $('#err').textContent = '';
   try {
-    var p = readParams(), r = compute(p);
+    var p = readParams(); assertValid(p); var r = compute(p);
     lastRows = rows(p, r);
-    $('#results').innerHTML = '<h2>核算表</h2>' + tableHtml(lastRows) + checksHtml(r);
+    $('#results').innerHTML = summaryHtml(p, r);
+    $('#diagrams').innerHTML = diagramsHtml(p, r);
     $('#book').innerHTML = bookHtml(p, r, lastRows);
   } catch (e) { $('#err').textContent = '计算失败：' + e.message; }
 }
 
 function downloadExcel() {
-  if (!lastRows.length) run();
-  var cell = function (v) { return '<Cell><Data ss:Type="String">' + esc(v) + '</Data></Cell>'; };
-  var xml = '<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n' +
-    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
-    '<Worksheet ss:Name="核算表"><Table>' +
-    '<Row>' + ['类别', '项目', '公式', '结果', '单位', '结论'].map(cell).join('') + '</Row>' +
-    lastRows.map(function (x) { return '<Row>' + [x.sec, x.name, x.formula, x.value, x.unit, x.check].map(cell).join('') + '</Row>'; }).join('') +
-    '<Row>' + cell('免责声明：初步核算辅助，不替代持证工程师校核与船级社送审；规范只引条款号。') + '</Row>' +
-    '</Table></Worksheet></Workbook>';
-  var a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff' + xml], { type: 'application/vnd.ms-excel' }));
-  a.download = 'crane-calc-book-核算表.xls';
-  a.click();
-  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  var btn = $('#btnExcel');
+  $('#err').textContent = '';
+  btn.disabled = true; btn.textContent = '生成中…';
+  try {
+    var p = readParams(); assertValid(p); var r = compute(p);
+    lastRows = rows(p, r);
+    $('#results').innerHTML = summaryHtml(p, r);
+    $('#diagrams').innerHTML = diagramsHtml(p, r);
+    $('#book').innerHTML = bookHtml(p, r, lastRows);
+    var diagrams = window.CraneDiagrams ? window.CraneDiagrams.allDiagrams(p, r) : [];
+    Promise.all(diagrams.map(function (d) {
+      return window.CraneDiagrams.svgToPngBytes(d.svg, d.width, d.height)
+        .then(function (png) { return { key: d.key, png: png }; });
+    })).then(function (list) {
+      var images = {};
+      list.forEach(function (x) { if (x.png) images[x.key] = x.png; });
+      var book = window.CraneExcelBook.build(p, r, { images: images });
+      var blob = new Blob([book.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'crane-calc-book-计算书.xlsx';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      if (book.imageCount < diagrams.length)
+        $('#err').textContent = '注意：示意图 PNG 仅嵌入 ' + book.imageCount + '/' + diagrams.length + ' 张，其余请看网页预览。';
+    }).catch(function (e) { $('#err').textContent = '生成失败：' + e.message; })
+      .then(function () { btn.disabled = false; btn.textContent = '生成 Excel 计算书'; });
+  } catch (e) {
+    $('#err').textContent = '生成失败：' + e.message;
+    btn.disabled = false; btn.textContent = '生成 Excel 计算书';
+  }
 }
 
 $('#btnCalc').addEventListener('click', run);
