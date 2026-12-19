@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>crane-calc-book · 海工吊/船吊计算书生成器（一期首版）</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="no-print">
+  <h1>海工吊 / 船吊计算书生成器</h1>
+  <p class="sub">crane-calc-book · 一期首版（DAF 核算 + 起升机构 + 油缸核心项）· 静态网页，参数只在本机浏览器计算，不上传。</p>
+  <p class="warn">免责声明：本工具为初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审。规范只引条款号，送审以持证规范原文与厂家计算书为准。</p>
+</header>
+
+<main>
+<form id="params" class="no-print" autocomplete="off">
+  <fieldset><legend>1. 项目信息（匿名示例预填，可改）</legend>
+    <label>项目/船名（可空）<input name="project" value="示例项目"></label>
+    <label>吊机型号（可空）<input name="model" value="示例折臂吊 A"></label>
+    <label>型式<select name="type"><option>液压折臂式</option><option>液压伸缩臂式</option></select></label>
+    <label>编制<input name="author" value=""></label>
+    <label>校对<input name="checker" value=""></label>
+    <label>审核<input name="approver" value=""></label>
+  </fieldset>
+
+  <fieldset><legend>2. 基本技术数据</legend>
+    <label>SWL (t)<input name="swl" type="number" step="any" value="40"></label>
+    <label>对应幅度 R (m)<input name="radius" type="number" step="any" value="10"></label>
+    <label>Rmin (m)<input name="rmin" type="number" step="any" value="5"></label>
+    <label>Rmax (m)<input name="rmax" type="number" step="any" value="32"></label>
+    <label>起升速度 V (m/min)<input name="hoistSpeed" type="number" step="any" value="10"></label>
+    <label>起升高度 Hmax (m)<input name="liftHeight" type="number" step="any" value="60"></label>
+    <label>回转速度 (r/min)<input name="slewSpeed" type="number" step="any" value="0.5"></label>
+    <label>主电机总功率 (kW)<input name="motorPower" type="number" step="any" value="180"></label>
+    <label>吊钩/索具重量 q (t)<input name="rigging" type="number" step="any" value="1.2"></label>
+    <label>g (m/s²)<input name="g" type="number" step="any" value="9.81"></label>
+  </fieldset>
+
+  <fieldset><legend>3. 作业条件与 DAF 口径</legend>
+    <label>海域<select name="area"><option value="offshore">近海</option><option value="harbour">港区/遮蔽</option></select></label>
+    <label>Hs (m)<input name="hs" type="number" step="any" value="1.5"></label>
+    <label>αCZ 水上<input name="alphaAbove" type="number" step="any" value="1.30"></label>
+    <label>αCZ 水下<input name="alphaBelow" type="number" step="any" value="2.00"></label>
+    <label>αCZ 水下下限<input name="alphaBelowMin" type="number" step="any" value="2.00"></label>
+    <label>ΨCZ<input name="psi" type="number" step="any" value="1.15"></label>
+    <label>API Cv（选填，用户按持证版填）<input name="apiCv" type="number" step="any" value=""></label>
+    <label>水上附加重量 q上 (t)<input name="riggingAbove" type="number" step="any" value="1.2"></label>
+    <label>水下附加重量 q下 (t，含绳重）<input name="riggingBelow" type="number" step="any" value="2.0"></label>
+    <p class="hint">默认口径：BV NR526，Hs≤1.5 m 水上 αCZ 指导值 1.30（Ch.3 Sec.1 [2.3.2]）、水下 αCZ≥2.00（Ch.3 Sec.2）、ΨCZ=1.15（Ch.2 Sec.2）。港区工况请自行改 αCZ（如 1.00）。API Cv 本身即总倍数，不与 ΨCZ 叠加；第 8 版水下无公开固定 Cv 值。</p>
+  </fieldset>
+
+  <fieldset><legend>4. 起升机构与液压参数</legend>
+    <label>倍率 mq<input name="falls" type="number" step="any" value="1"></label>
+    <label>单滑轮效率 η<input name="sheaveEta" type="number" step="any" value="0.99"></label>
+    <label>导向滑轮数 n<input name="guideSheaves" type="number" step="any" value="3"></label>
+    <label>绳安全系数要求 η绳<input name="ropeSafetyReq" type="number" step="any" value="5"></label>
+    <label>钢丝绳破断拉力 (kN)<input name="ropeBreaking" type="number" step="any" value="2200"></label>
+    <label>绳径 ds (mm)<input name="ropeDia" type="number" step="any" value="48"></label>
+    <label>直径比 e<input name="diaRatio" type="number" step="any" value="19"></label>
+    <label>滑轮直径 (mm)<input name="sheaveDia" type="number" step="any" value="950"></label>
+    <label>卷筒直径 Dj (mm)<input name="drumDia" type="number" step="any" value="1000"></label>
+    <label>卷筒层数 ns<input name="drumLayers" type="number" step="any" value="3"></label>
+    <label>绳槽节距 Ds (mm)<input name="groovePitch" type="number" step="any" value="50"></label>
+    <label>起升总效率<input name="hoistEta" type="number" step="any" value="0.69"></label>
+    <label>减速机速比 i<input name="gearRatio" type="number" step="any" value="180"></label>
+    <label>减速机效率<input name="gearEta" type="number" step="any" value="0.92"></label>
+    <label>起升马达数<input name="motorCount" type="number" step="any" value="4"></label>
+    <label>马达压差 Δp (bar)<input name="motorDp" type="number" step="any" value="300"></label>
+    <label>马达选型排量 (cm³/rev，0=按需求）<input name="motorDispSel" type="number" step="any" value="0"></label>
+  </fieldset>
+
+  <fieldset><legend>5. 油缸（折臂/变幅/伸缩，填控制工况）</legend>
+    <label>推力 T (kN)<input name="cylThrust" type="number" step="any" value="900"></label>
+    <label>缸数<input name="cylCount" type="number" step="any" value="2"></label>
+    <label>设计压力 (bar)<input name="cylDesignP" type="number" step="any" value="250"></label>
+    <label>缸径 D (mm)<input name="cylBore" type="number" step="any" value="260"></label>
+    <label>杆径 d (mm)<input name="cylRod" type="number" step="any" value="200"></label>
+    <label>伸出速度 (mm/s)<input name="cylVext" type="number" step="any" value="30"></label>
+    <label>缩回速度 (mm/s)<input name="cylVret" type="number" step="any" value="40"></label>
+    <label>屈曲计算长度 L (mm)<input name="cylBuckleL" type="number" step="any" value="9000"></label>
+    <label>长度系数 μ<input name="cylMu" type="number" step="any" value="1"></label>
+    <label>屈曲安全系数要求<input name="cylBuckleReq" type="number" step="any" value="3.5"></label>
+  </fieldset>
+
+  <fieldset><legend>6. 专项开关</legend>
+    <label class="check"><input name="optPersonnel" type="checkbox" checked> 载人核算</label>
+    <label class="check"><input name="optSubsea" type="checkbox" checked> 水下吊装</label>
+    <label class="check"><input name="optCT" type="checkbox" checked> 恒张力功率初筛（主动式）</label>
+    <label>恒张力载荷 (t，0=用水下上限）<input name="ctLoad" type="number" step="any" value="0"></label>
+    <label>补偿速度 (m/s)<input name="ctSpeed" type="number" step="any" value="0.5"></label>
+    <label>恒张力效率<input name="ctEta" type="number" step="any" value="0.8"></label>
+  </fieldset>
+
+  <div class="actions">
+    <button type="button" id="btnCalc">计算并生成计算书</button>
+    <button type="button" id="btnPrint">打印 / 另存 PDF</button>
+    <button type="button" id="btnExcel">下载 Excel 核算表 (.xls)</button>
+  </div>
+  <p id="err" class="err" role="alert"></p>
+</form>
+
+<section id="results" class="no-print"></section>
+<section id="book"></section>
+</main>
+<footer class="no-print"><p>crane-calc-book 一期首版 · 未完成项（回转/电机泵全套、结构强度、搁置状态等）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
+<script src="js/calc.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
