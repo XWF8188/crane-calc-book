@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>crane-calc-book · 海工吊/船吊计算书生成器（一期首版）</title>
+<title>crane-calc-book · 海工吊/船吊计算书生成器（一期）</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="no-print">
   <h1>海工吊 / 船吊计算书生成器</h1>
-  <p class="sub">crane-calc-book · 一期首版（DAF 核算 + 起升机构 + 油缸核心项）· 静态网页，参数只在本机浏览器计算，不上传。</p>
+  <p class="sub">crane-calc-book · 一期（DAF + 起升 + 油缸几何推力 + 回转 + 电机液压泵）· 静态网页，参数只在本机浏览器计算，不上传。</p>
   <p class="warn">免责声明：本工具为初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审。规范只引条款号，送审以持证规范原文与厂家计算书为准。</p>
 </header>
 
@@ -70,20 +70,86 @@
     <label>马达选型排量 (cm³/rev，0=按需求）<input name="motorDispSel" type="number" step="any" value="0"></label>
   </fieldset>
 
-  <fieldset><legend>5. 油缸（折臂/变幅/伸缩，填控制工况）</legend>
-    <label>推力 T (kN)<input name="cylThrust" type="number" step="any" value="900"></label>
+  <fieldset><legend>5. 油缸几何推力与校核（1.5 折臂 / 1.6 变幅·伸缩，填控制油缸）</legend>
+    <label>控制油缸<select name="cylName"><option>变幅油缸</option><option>折臂油缸</option><option>伸缩油缸</option></select></label>
+    <label>推力覆盖 T (kN，0=几何自动求）<input name="cylThrust" type="number" step="any" value="0"></label>
+    <label>下铰点 B 坐标 x (m，铰点 O 为原点）<input name="geoBaseX" type="number" step="any" value="1.8"></label>
+    <label>下铰点 B 坐标 y (m)<input name="geoBaseY" type="number" step="any" value="-2.7"></label>
+    <label>上铰点 A 沿臂距 (m)<input name="geoRodAlong" type="number" step="any" value="6"></label>
+    <label>上铰点 A 垂直臂偏距 (m)<input name="geoRodPerp" type="number" step="any" value="-0.55"></label>
+    <label>吊点沿臂距离 Lc (m)<input name="geoBoomLen" type="number" step="any" value="14"></label>
+    <label>臂架自重 Gb (kN)<input name="geoBoomWeight" type="number" step="any" value="140"></label>
+    <label>臂架重心沿臂距 (m)<input name="geoBoomCg" type="number" step="any" value="6"></label>
+    <label>动载系数 φh<input name="geoPhiH" type="number" step="any" value="1.1"></label>
+    <label>作业系数 φd<input name="geoPhiD" type="number" step="any" value="1.05"></label>
+    <label>φd 作用范围<select name="geoPhiDMode"><option value="total">乘总力矩</option><option value="load">仅乘载荷力矩</option></select></label>
+    <label>仰角扫描 αmin (°)<input name="geoAlphaMin" type="number" step="any" value="0"></label>
+    <label>仰角扫描 αmax (°)<input name="geoAlphaMax" type="number" step="any" value="75"></label>
+    <label>货物偏摆角 (°)<input name="geoSway" type="number" step="any" value="0"></label>
+    <label>风载力矩 (kN·m，选填）<input name="geoWindMoment" type="number" step="any" value="0"></label>
     <label>缸数<input name="cylCount" type="number" step="any" value="2"></label>
     <label>设计压力 (bar)<input name="cylDesignP" type="number" step="any" value="250"></label>
-    <label>缸径 D (mm)<input name="cylBore" type="number" step="any" value="260"></label>
-    <label>杆径 d (mm)<input name="cylRod" type="number" step="any" value="200"></label>
-    <label>伸出速度 (mm/s)<input name="cylVext" type="number" step="any" value="30"></label>
-    <label>缩回速度 (mm/s)<input name="cylVret" type="number" step="any" value="40"></label>
+    <label>缸径 D (mm)<input name="cylBore" type="number" step="any" value="320"></label>
+    <label>杆径 d (mm)<input name="cylRod" type="number" step="any" value="240"></label>
+    <label>伸出速度 (mm/s)<input name="cylVext" type="number" step="any" value="25"></label>
+    <label>缩回速度 (mm/s)<input name="cylVret" type="number" step="any" value="35"></label>
     <label>屈曲计算长度 L (mm)<input name="cylBuckleL" type="number" step="any" value="9000"></label>
     <label>长度系数 μ<input name="cylMu" type="number" step="any" value="1"></label>
     <label>屈曲安全系数要求<input name="cylBuckleReq" type="number" step="any" value="3.5"></label>
+    <p class="hint">几何推力：力矩平衡 T=φd·ΣM/h(α)，h 为油缸对臂架铰点的力臂，仰角扫描取 Tmax 喂给油缸校核；填推力覆盖值则用手动 T。坐标按图纸铰点位置填（O 为臂架铰点，x 向吊点方向、y 向上）。</p>
   </fieldset>
 
-  <fieldset><legend>6. 专项开关</legend>
+  <fieldset><legend>6. 回转机构（1.7）</legend>
+    <label>臂架自重 (kN)<input name="slewBoomWeight" type="number" step="any" value="140"></label>
+    <label>臂架重心半径 (m)<input name="slewBoomCg" type="number" step="any" value="6"></label>
+    <label>塔身自重 (kN)<input name="slewTowerWeight" type="number" step="any" value="180"></label>
+    <label>塔身重心半径 (m)<input name="slewTowerCg" type="number" step="any" value="0.5"></label>
+    <label>其他回转部自重 (kN)<input name="slewOtherWeight" type="number" step="any" value="20"></label>
+    <label>动载系数 φh<input name="slewPhiH" type="number" step="any" value="1.1"></label>
+    <label>横倾 (°)<input name="slewHeel" type="number" step="any" value="5"></label>
+    <label>纵倾 (°)<input name="slewTrim" type="number" step="any" value="2"></label>
+    <label>风压 q (Pa)<input name="slewWindP" type="number" step="any" value="250"></label>
+    <label>臂架迎风面积 (m²)<input name="slewWindArea" type="number" step="any" value="30"></label>
+    <label>风力系数 C<input name="slewWindCoeff" type="number" step="any" value="1.6"></label>
+    <label>迎风面积形心半径 (m)<input name="slewWindArm" type="number" step="any" value="6"></label>
+    <label>启动/制动时间 (s)<input name="slewStartTime" type="number" step="any" value="6"></label>
+    <label>滚道直径 d0 (m)<input name="slewRaceDia" type="number" step="any" value="2.4"></label>
+    <label>摩擦模型<select name="slewFrictionModel"><option value="simple">简式（f）</option><option value="rolling">滚动体正压力（μ/k）</option></select></label>
+    <label>摩擦系数 f/μ<input name="slewFriction" type="number" step="any" value="0.005"></label>
+    <label>工况系数 fs<input name="slewFs" type="number" step="any" value="1.5"></label>
+    <label>支承许用轴向力 (kN，0=不校核）<input name="slewBearingFaAllow" type="number" step="any" value="2500"></label>
+    <label>支承许用倾覆力矩 (kN·m，0=不校核）<input name="slewBearingMAllow" type="number" step="any" value="12000"></label>
+    <label>联接螺栓数量<input name="slewBoltCount" type="number" step="any" value="84"></label>
+    <label>螺栓节圆直径 (mm)<input name="slewBoltPitch" type="number" step="any" value="2300"></label>
+    <label>螺栓保证载荷 (kN/只）<input name="slewBoltProof" type="number" step="any" value="500"></label>
+    <label>螺栓应力面积 (mm²)<input name="slewBoltArea" type="number" step="any" value="561"></label>
+    <label>螺栓屈服强度 (MPa)<input name="slewBoltYield" type="number" step="any" value="900"></label>
+    <label>螺栓安全系数要求<input name="slewBoltReq" type="number" step="any" value="2.5"></label>
+    <label>回转驱动数 nr<input name="slewDriveCount" type="number" step="any" value="2"></label>
+    <label>减速机速比 i1<input name="slewReducerRatio" type="number" step="any" value="170"></label>
+    <label>减速机额定扭矩 (N·m)<input name="slewReducerRated" type="number" step="any" value="40000"></label>
+    <label>齿圈齿数 Z2<input name="slewRingTeeth" type="number" step="any" value="140"></label>
+    <label>小齿轮齿数 Z1<input name="slewPinionTeeth" type="number" step="any" value="10"></label>
+    <label>齿轮模数 m (mm)<input name="slewModule" type="number" step="any" value="16"></label>
+    <label>许用齿轮圆周力 (kN，0=不校核）<input name="slewGearForceMax" type="number" step="any" value="450"></label>
+    <label>制动器扭矩 Tz (N·m/台）<input name="slewBrakeTorque" type="number" step="any" value="370"></label>
+    <label>回转马达压差 Δp (bar)<input name="slewMotorDp" type="number" step="any" value="240"></label>
+    <label>回转马达选型排量 (cm³/rev，0=按需求）<input name="slewMotorDispSel" type="number" step="any" value="55"></label>
+  </fieldset>
+
+  <fieldset><legend>7. 电机和液压泵（1.8）</legend>
+    <label>同时工作系数 k同<input name="pumpSimFactor" type="number" step="any" value="0.75"></label>
+    <label>流量同时系数 k流<input name="pumpFlowFactor" type="number" step="any" value="0.4"></label>
+    <label>泵数量<input name="pumpCount" type="number" step="any" value="2"></label>
+    <label>单泵排量 (cm³/r)<input name="pumpDisp" type="number" step="any" value="160"></label>
+    <label>泵转速 (r/min)<input name="pumpSpeed" type="number" step="any" value="1480"></label>
+    <label>泵容积效率<input name="pumpEtaV" type="number" step="any" value="0.95"></label>
+    <label>系统设定压力 (bar)<input name="pumpSysP" type="number" step="any" value="300"></label>
+    <label>泵额定压力 (bar)<input name="pumpRatedP" type="number" step="any" value="350"></label>
+    <p class="hint">各机构功率/流量/压力自动取自起升、控制油缸、回转计算结果；电机总功率取基本技术数据栏。恒张力为替代工况，不计入同时功率。</p>
+  </fieldset>
+
+  <fieldset><legend>8. 专项开关</legend>
     <label class="check"><input name="optPersonnel" type="checkbox" checked> 载人核算</label>
     <label class="check"><input name="optSubsea" type="checkbox" checked> 水下吊装</label>
     <label class="check"><input name="optCT" type="checkbox" checked> 恒张力功率初筛（主动式）</label>
@@ -103,7 +169,7 @@
 <section id="results" class="no-print"></section>
 <section id="book"></section>
 </main>
-<footer class="no-print"><p>crane-calc-book 一期首版 · 未完成项（回转/电机泵全套、结构强度、搁置状态等）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
+<footer class="no-print"><p>crane-calc-book 一期 · 未完成项（结构强度、搁置状态等二/三期）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
 <script src="js/calc.js"></script>
 <script src="js/app.js"></script>
 </body>

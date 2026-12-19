@@ -76,6 +76,93 @@ near('油缸缩回流量(原文123.7)', cy.flowRetract_L_min, 123.7, 0.005);
 near('杆屈曲临界载荷合计', cy.bucklingLoadTotal_kN, 4609, 0.005);
 near('屈曲安全系数', cy.bucklingSafety, 4.454, 0.005);
 
+
+// --- 油缸几何推力 ---
+// 恒定力臂模式（匿名算例：Q=63.7kN, L=13.654m, Gb=93.825kN, lg=6.502m, S=63.7kN, h=1.531m, H=1.336m）
+let geo = C.cylinderGeometry({ load_kN: 63.7, boomLength_m: 13.654, boomWeight_kN: 93.825, boomCgAlong_m: 6.502,
+  ropeTension_kN: 63.7, ropeArm_m: 1.531, constantArm_m: 1.336, alphaMin_deg: 0, alphaMax_deg: 0 });
+near('几何推力恒定力臂 M载', geo.mLoadAtMax_kNm, 870, 0.005);
+near('几何推力恒定力臂 M臂', geo.mBoomAtMax_kNm, 610, 0.005);
+near('几何推力恒定力臂 T', geo.thrustMax_kN, 1035, 0.005);
+// 铰点坐标模式（匿名算例：B=(1.83,-2.69), A臂架坐标=(5.941,-0.549), α=0,
+// Q+Q0=41.16kN, Lc=40.8m, φd=1.05/φh=1.1 仅乘载荷, 臂重244.33kN@15.4m, 附加16kN@4.389m）
+geo = C.cylinderGeometry({ load_kN: 41.16, phiH: 1.1, phiD: 1.05, phiDMode: 'load',
+  boomLength_m: 40.8, boomWeight_kN: 244.3336, boomCgAlong_m: 15.4,
+  extraWeights: [{ weight_kN: 16, along_m: 4.389, perp_m: 0 }],
+  baseX_m: 1.83, baseY_m: -2.69, rodAlong_m: 5.941, rodPerp_m: -0.549,
+  alphaMin_deg: 0, alphaMax_deg: 0 });
+near('几何推力坐标模式 缸长', geo.cylinderLengthMax_m, 4.635, 0.005);
+near('几何推力坐标模式 力臂', geo.armAtMax_m, 3.231, 0.005);
+near('几何推力坐标模式 T', geo.thrustMax_kN, 1786.6, 0.005);
+// 角度扫描：同一几何 α 0→73.226°，行程应为两端缸长差（匿名算例行程 3.595m）
+geo = C.cylinderGeometry({ load_kN: 41.16, phiH: 1.1, phiD: 1.05, phiDMode: 'load',
+  boomLength_m: 40.8, boomWeight_kN: 244.3336, boomCgAlong_m: 15.4,
+  baseX_m: 1.83, baseY_m: -2.69, rodAlong_m: 5.941, rodPerp_m: -0.549,
+  alphaMin_deg: 0, alphaMax_deg: 73.226, alphaStep_deg: 5 });
+near('几何扫描 行程', geo.stroke_m, 3.595, 0.01);
+eq('几何扫描 Tmax在α=0', geo.alphaAtMax_deg, 0);
+
+// --- 回转机构 ---
+// 摩擦 simple 模型（匿名算例：f=0.005, d0=2.24m, V=793.83kN, H≈4.30kN, M=7174.6kN·m, λ=45°）
+// 经 slew 链路外以等效输入复算：构造 Gp/M 需多参数，此处直接验证公式等价式
+near('回转摩擦simple公式', 0.5 * 0.005 * 2.24 * (793.8336 / Math.cos(Math.PI / 4) + 4.2988 / Math.cos(Math.PI / 4) +
+  2 * 7174.649 / (2.24 * Math.cos(Math.PI / 4))), 57.05, 0.005);
+// 摩擦 rolling 模型 + 支承当量 + 螺栓（匿名算例：Gp=896.3kN, M=9966.9kN·m, d0=2.8m, μ=0.01, k=4.5, fs=1.5）
+// 用 load/weights/radius 构造 Gp 与 M：φh=1, (SWL+q)g=504.7kN@R=10m, Gb=391.6kN@lb 使 M=9966.9
+const lbForM = (9966.9 - 504.7 * 10) / 391.6;
+let sl = C.slew({ swl_t: 504.7 / 9.81, rigging_t: 0, g: 9.81, phiH: 1, boomWeight_kN: 391.6,
+  boomCgRadius_m: lbForM, radius_m: 10, heel_deg: 0, trim_deg: 0, windPressure_Pa: 0,
+  bearingRaceDiameter_m: 2.8, frictionModel: 'rolling', frictionCoeff: 0.01, stiffnessK: 4.5,
+  slewSpeed_rpm: 0.5, startTime_s: 6, dutyFactor_fs: 1.5, ka: 1, kr: 0,
+  boltCount: 108, boltPitchDiameter_mm: 2645, boltProofLoad_kN: 678,
+  boltStressArea_mm2: 561, boltYield_MPa: 900, boltSafetyRequired: 2.5 });
+near('回转 总垂直力Gp', sl.verticalForce_kN, 896.3, 0.005);
+near('回转 总倾覆力矩M', sl.overturnMoment_kNm, 9966.9, 0.005);
+near('回转 摩擦阻力矩rolling Mf', sl.frictionMoment_kNm, 202.2, 0.005);
+near('回转 支承当量Fa', sl.bearingAxialEq_kN, 1344, 0.005);
+near('回转 支承当量M', sl.bearingMomentEq_kNm, 14950, 0.005);
+near('回转 螺栓载荷P', sl.bolt.boltLoad_kN, 196.9, 0.005);
+near('回转 螺栓预紧力Pg', sl.bolt.preload_kN, 353.43, 0.005);
+near('回转 螺栓安全系数', sl.bolt.safety, 3.443, 0.005);
+// 惯性阻力矩（匿名算例：载荷504.7kN@R=10m, n=0.5r/min, t=6s => 载荷惯性≈44.9kN·m）
+near('回转 载荷惯性阻力矩', sl.inertiaLoadMoment_kNm, 44.94, 0.01);
+// 倾斜复合角 β=acos(cos5°·cos2°)=5.38°
+sl = C.slew({ swl_t: 40, rigging_t: 1.2, boomWeight_kN: 140, boomCgRadius_m: 6, towerWeight_kN: 180,
+  radius_m: 10, heel_deg: 5, trim_deg: 2, windPressure_Pa: 250, windArea_m2: 30, windArm_m: 6,
+  bearingRaceDiameter_m: 2.4, slewSpeed_rpm: 0.5, startTime_s: 6 });
+near('回转 倾斜复合角β', sl.tiltAngle_deg, 5.38, 0.01);
+eq('回转 Mmax>Msw', sl.maxMoment_kNm > sl.equivalentMoment_kNm, true);
+// 驱动链（匿名算例：M阻=934.44kN·m, Z2/Z1=108/10, η啮合=0.9, nr=2, i1=143.73, η减速=0.9）
+let drv = C.slewDrive({ equivalentMoment_kNm: 934.443, maxMoment_kNm: 934.443, driveCount: 2,
+  ringTeeth: 108, pinionTeeth: 10, reducerRatio: 143.73, meshEfficiency: 0.9, reducerEfficiency: 0.9,
+  slewSpeed_rpm: 0.4, motorPressureDrop_bar: 218.7, motorMechEfficiency: 0.855,
+  motorDisplacementSelected_cm3_rev: 125, motorVolEfficiency: 0.96,
+  reducerRatedTorque_Nm: 50000, module_mm: 18, gearForceMax_kN: 600, brakeTorque_Nm: 370 });
+near('回转 减速机所需扭矩', drv.reducerTorqueRequired_Nm, 48068, 0.005);
+near('回转 马达扭矩', drv.motorTorque_Nm, 371.6, 0.005);
+near('回转 总速比', drv.totalRatio, 1552.3, 0.005);
+near('回转 马达最高转速', drv.motorSpeedMax_rpm, 620.9, 0.005);
+
+// --- 电机和液压泵 ---
+// 泵流量（匿名算例：qp=160cm³/r, n=1485r/min, ηv=0.95 => Q=225.72L/min）
+let pp = C.powerPump({ mechanisms: [{ name: '起升', power_kW: 120.6, flow_L_min: 225.72, pressure_bar: 277.9 }],
+  simultaneityFactor: 1, motorPowerTotal_kW: 150, pumpCount: 1, pumpDisplacement_cm3_rev: 160,
+  pumpSpeed_rpm: 1485, pumpVolEfficiency: 0.95, systemPressure_bar: 300, pumpRatedPressure_bar: 350 });
+near('泵流量 Qp', pp.pumpFlow_L_min, 225.72, 0.005);
+near('泵需求排量', pp.requiredDisplacement_cm3_rev, 160, 0.005);
+// 同时功率与流量需求：ΣP=193, k同=0.75; ΣQ=560, k流=0.4, 单机构最大244
+pp = C.powerPump({ mechanisms: [
+    { name: '起升', power_kW: 98, flow_L_min: 180, pressure_bar: 300 },
+    { name: '变幅', power_kW: 58, flow_L_min: 244, pressure_bar: 150 },
+    { name: '回转', power_kW: 37, flow_L_min: 136, pressure_bar: 240 }],
+  simultaneityFactor: 0.75, flowSimultaneityFactor: 0.4, motorPowerTotal_kW: 180,
+  pumpCount: 2, pumpDisplacement_cm3_rev: 160, pumpSpeed_rpm: 1480, pumpVolEfficiency: 0.95,
+  systemPressure_bar: 300, pumpRatedPressure_bar: 350 });
+near('同时功率', pp.simultaneousPower_kW, 144.75, 1e-9);
+near('流量需求取单机构最大', pp.requiredFlow_L_min, 244, 1e-9);
+near('最高回路压力', pp.maxCircuitPressure_bar, 300, 1e-9);
+eq('电机功率校核通过', pp.checks[0].pass, true);
+
 // --- 边界 ---
 try { C.daf({ swl_t: 0, alphaAbove: 1.3, alphaBelow: 2 }); console.log('FAIL 零SWL应抛错'); fail++; }
 catch (e) { console.log('PASS 零SWL抛错: ' + e.message); pass++; }

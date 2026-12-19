@@ -11,7 +11,15 @@ function readParams() {
    'alphaAbove','alphaBelow','alphaBelowMin','psi','apiCv','riggingAbove','riggingBelow','falls','sheaveEta',
    'guideSheaves','ropeSafetyReq','ropeBreaking','ropeDia','diaRatio','sheaveDia','drumDia','drumLayers',
    'groovePitch','hoistEta','gearRatio','gearEta','motorCount','motorDp','motorDispSel','cylThrust','cylCount',
-   'cylDesignP','cylBore','cylRod','cylVext','cylVret','cylBuckleL','cylMu','cylBuckleReq','ctLoad','ctSpeed','ctEta'
+   'cylDesignP','cylBore','cylRod','cylVext','cylVret','cylBuckleL','cylMu','cylBuckleReq','ctLoad','ctSpeed','ctEta',
+   'geoBaseX','geoBaseY','geoRodAlong','geoRodPerp','geoBoomLen','geoBoomWeight','geoBoomCg','geoPhiH','geoPhiD',
+   'geoAlphaMin','geoAlphaMax','geoSway','geoWindMoment',
+   'slewBoomWeight','slewBoomCg','slewTowerWeight','slewTowerCg','slewOtherWeight','slewPhiH','slewHeel','slewTrim',
+   'slewWindP','slewWindArea','slewWindCoeff','slewWindArm','slewStartTime','slewRaceDia','slewFriction','slewFs',
+   'slewBearingFaAllow','slewBearingMAllow','slewBoltCount','slewBoltPitch','slewBoltProof','slewBoltArea',
+   'slewBoltYield','slewBoltReq','slewDriveCount','slewReducerRatio','slewReducerRated','slewRingTeeth',
+   'slewPinionTeeth','slewModule','slewGearForceMax','slewBrakeTorque','slewMotorDp','slewMotorDispSel',
+   'pumpSimFactor','pumpFlowFactor','pumpCount','pumpDisp','pumpSpeed','pumpEtaV','pumpSysP','pumpRatedP'
   ].forEach(function (k) { p[k] = p[k] === '' || p[k] == null ? null : Number(p[k]); });
   p.optPersonnel = !!p.optPersonnel; p.optSubsea = !!p.optSubsea; p.optCT = !!p.optCT;
   return p;
@@ -30,16 +38,45 @@ function compute(p) {
     liftHeight_m: p.liftHeight, hoistSpeed_m_min: p.hoistSpeed, hoistEfficiency: p.hoistEta,
     gearRatio: p.gearRatio, gearEfficiency: p.gearEta, motorCount: p.motorCount,
     motorPressureDrop_bar: p.motorDp, motorDisplacementSelected_cm3_rev: p.motorDispSel || null });
-  var cyl = C.cylinder({ thrust_kN: p.cylThrust, count: p.cylCount, designPressure_bar: p.cylDesignP,
+  var geo = C.cylinderGeometry({ load_kN: (p.swl + (p.rigging || 0)) * p.g, phiH: p.geoPhiH, phiD: p.geoPhiD,
+    phiDMode: p.geoPhiDMode, boomLength_m: p.geoBoomLen, boomWeight_kN: p.geoBoomWeight, boomCgAlong_m: p.geoBoomCg,
+    swayAngle_deg: p.geoSway, windMoment_kNm: p.geoWindMoment,
+    baseX_m: p.geoBaseX, baseY_m: p.geoBaseY, rodAlong_m: p.geoRodAlong, rodPerp_m: p.geoRodPerp,
+    alphaMin_deg: p.geoAlphaMin, alphaMax_deg: p.geoAlphaMax, alphaStep_deg: 1 });
+  var thrustUsed = p.cylThrust > 0 ? p.cylThrust : geo.thrustMax_kN;
+  var cyl = C.cylinder({ thrust_kN: thrustUsed, count: p.cylCount, designPressure_bar: p.cylDesignP,
     bore_mm: p.cylBore, rod_mm: p.cylRod, extendSpeed_mm_s: p.cylVext, retractSpeed_mm_s: p.cylVret,
     bucklingLength_mm: p.cylBuckleL, bucklingFactor_mu: p.cylMu, bucklingSafetyRequired: p.cylBuckleReq });
+  var slew = C.slew({ swl_t: p.swl, rigging_t: p.rigging, g: p.g, phiH: p.slewPhiH, radius_m: p.radius,
+    boomWeight_kN: p.slewBoomWeight, boomCgRadius_m: p.slewBoomCg, towerWeight_kN: p.slewTowerWeight,
+    towerCgRadius_m: p.slewTowerCg, otherWeight_kN: p.slewOtherWeight, heel_deg: p.slewHeel, trim_deg: p.slewTrim,
+    windPressure_Pa: p.slewWindP, windArea_m2: p.slewWindArea, windCoeff: p.slewWindCoeff, windArm_m: p.slewWindArm,
+    slewSpeed_rpm: p.slewSpeed, startTime_s: p.slewStartTime, bearingRaceDiameter_m: p.slewRaceDia,
+    frictionModel: p.slewFrictionModel, frictionCoeff: p.slewFriction, dutyFactor_fs: p.slewFs,
+    bearingAxialAllow_kN: p.slewBearingFaAllow || null, bearingMomentAllow_kNm: p.slewBearingMAllow || null,
+    boltCount: p.slewBoltCount, boltPitchDiameter_mm: p.slewBoltPitch, boltProofLoad_kN: p.slewBoltProof,
+    boltStressArea_mm2: p.slewBoltArea, boltYield_MPa: p.slewBoltYield, boltSafetyRequired: p.slewBoltReq,
+    driveCount: p.slewDriveCount, reducerRatio: p.slewReducerRatio, reducerRatedTorque_Nm: p.slewReducerRated,
+    ringTeeth: p.slewRingTeeth, pinionTeeth: p.slewPinionTeeth, module_mm: p.slewModule,
+    gearForceMax_kN: p.slewGearForceMax || null, brakeTorque_Nm: p.slewBrakeTorque,
+    motorPressureDrop_bar: p.slewMotorDp, motorDisplacementSelected_cm3_rev: p.slewMotorDispSel || null });
+  var cylPower = (cyl.flowExtend_L_min || 0) * (cyl.workingPressure_bar || 0) / 600;
+  var pump = C.powerPump({ mechanisms: [
+      { name: '起升', power_kW: hoist.hoistPower_kW, flow_L_min: hoist.motorFlowTotal_L_min, pressure_bar: p.motorDp },
+      { name: p.cylName, power_kW: cylPower, flow_L_min: cyl.flowExtend_L_min, pressure_bar: cyl.workingPressure_bar },
+      { name: '回转', power_kW: slew.drive ? slew.drive.power_kW : 0,
+        flow_L_min: slew.drive ? slew.drive.motorFlowTotal_L_min : 0, pressure_bar: p.slewMotorDp }],
+    simultaneityFactor: p.pumpSimFactor, flowSimultaneityFactor: p.pumpFlowFactor,
+    motorPowerTotal_kW: p.motorPower, pumpCount: p.pumpCount, pumpDisplacement_cm3_rev: p.pumpDisp,
+    pumpSpeed_rpm: p.pumpSpeed, pumpVolEfficiency: p.pumpEtaV,
+    systemPressure_bar: p.pumpSysP, pumpRatedPressure_bar: p.pumpRatedP });
   var ct = null;
   if (p.optCT) {
     var load = p.ctLoad > 0 ? p.ctLoad : Math.max(0.1, daf.subseaSwlLimit_t);
     ct = C.constantTension({ load_t: load, compSpeed_mps: p.ctSpeed, availablePower_kW: p.motorPower,
       efficiency: p.ctEta, g: p.g });
   }
-  return { daf: daf, hoist: hoist, cyl: cyl, ct: ct };
+  return { daf: daf, hoist: hoist, geo: geo, thrustUsed: thrustUsed, cyl: cyl, slew: slew, pump: pump, ct: ct };
 }
 
 function rows(p, r) {
@@ -80,11 +117,51 @@ function rows(p, r) {
   add('油缸', '缩回流量（合计）', '缸数·A有杆·v/ηv', fmt(r.cyl.flowRetract_L_min, 1), 'L/min');
   add('油缸', '杆屈曲临界载荷（合计）', '缸数·π²EJ/(μL)²', fmt(r.cyl.bucklingLoadTotal_kN, 0), 'kN');
   add('油缸', '屈曲安全系数', 'Pk合计 / T', fmt(r.cyl.bucklingSafety), '—');
+  add('几何', p.cylName + '几何推力 Tmax', 'T=φd·ΣM/h(α)，α ' + p.geoAlphaMin + '°–' + p.geoAlphaMax + '° 扫描', fmt(r.geo.thrustMax_kN, 1), 'kN');
+  add('几何', 'Tmax 对应仰角 / 力臂', 'α / h(α)', fmt(r.geo.alphaAtMax_deg, 0) + ' / ' + fmt(r.geo.armAtMax_m, 3), '° / m');
+  add('几何', '力矩构成（Tmax 处）', 'M载 / M臂', fmt(r.geo.mLoadAtMax_kNm, 1) + ' / ' + fmt(r.geo.mBoomAtMax_kNm, 1), 'kN·m');
+  add('几何', '油缸安装距 / 行程', '缸长 min–max / 行程', fmt(r.geo.cylinderLengthMin_m, 3) + '–' + fmt(r.geo.cylinderLengthMax_m, 3) + ' / ' + fmt(r.geo.stroke_m, 3), 'm');
+  add('几何', '油缸校核采用推力', p.cylThrust > 0 ? '手动覆盖值' : '几何 Tmax', fmt(r.thrustUsed, 1), 'kN');
+  var sw = r.slew;
+  add('回转', '总垂直力 Gp', 'φh(SWL+q)g+Gb+Gt+G其他', fmt(sw.verticalForce_kN, 1), 'kN');
+  add('回转', '总倾覆力矩 M', 'φh(SWL+q)g·R+Gb·lb+Gt·lt', fmt(sw.overturnMoment_kNm, 1), 'kN·m');
+  add('回转', '水平力 H', 'Gp·tanβ+风力', fmt(sw.horizontalForce_kN, 1), 'kN');
+  add('回转', '摩擦阻力矩 Mf', p.slewFrictionModel === 'rolling' ? 'ΣN·μ·d0/2' : '½·f·d0·(Gp+H+2M/d0)/cosλ', fmt(sw.frictionMoment_kNm, 1), 'kN·m');
+  add('回转', '倾斜阻力矩 Ms / 等效', 'ΣM·sinβ / 0.7Ms（β=' + fmt(sw.tiltAngle_deg) + '°）', fmt(sw.tiltMoment_kNm, 1) + ' / ' + fmt(sw.tiltMomentEq_kNm, 1), 'kN·m');
+  add('回转', '风阻力矩 Mw / 等效', 'k风(CqAl+F载R) / 0.7Mw', fmt(sw.windMoment_kNm, 1) + ' / ' + fmt(sw.windMomentEq_kNm, 1), 'kN·m');
+  add('回转', '惯性阻力矩 Mp', '(J载+J臂)·ω/t', fmt(sw.inertiaMoment_kNm, 1), 'kN·m');
+  add('回转', '等效阻力矩 Msw', 'Mf+0.7Ms+0.7Mw', fmt(sw.equivalentMoment_kNm, 1), 'kN·m');
+  add('回转', '最大阻力矩 Mmax', 'Mf+Ms+Mw+Mp', fmt(sw.maxMoment_kNm, 1), 'kN·m');
+  add('回转', '支承当量 Fa′ / M′', 'fs(ka·Gp+kr·H) / fs·ka·M', fmt(sw.bearingAxialEq_kN, 1) + ' / ' + fmt(sw.bearingMomentEq_kNm, 1), 'kN / kN·m');
+  if (sw.bolt) {
+    add('回转', '联接螺栓最大载荷 P', '4M′/(n·D)−Fa′/n', fmt(sw.bolt.boltLoad_kN, 1), 'kN');
+    add('回转', '螺栓预紧力 Pg / 安全系数', '0.7·As·σs / 保证载荷÷P', fmt(sw.bolt.preload_kN, 1) + ' / ' + fmt(sw.bolt.safety), 'kN / —');
+  }
+  if (sw.drive) {
+    var dv = sw.drive;
+    add('回转', '总速比 i', 'i1·Z2/Z1', fmt(dv.totalRatio, 1), '—');
+    add('回转', '减速机所需输出扭矩', 'Mmax/(nr·Z2/Z1·η啮合）', fmt(dv.reducerTorqueRequired_Nm, 0), 'N·m');
+    add('回转', '回转承载能力', 'nr·T额定·Z2/Z1·η啮合', fmt(dv.reducerCapacity_kNm, 1), 'kN·m');
+    add('回转', '齿轮圆周力 Nt', '2Tj/(m·Z1)', fmt(dv.gearTangentialForce_kN, 1), 'kN');
+    add('回转', '制动安全系数', 'Tz·i·nr/Mmax', fmt(dv.brakeSafety), '—');
+    add('回转', '回转马达扭矩 / 最高转速', 'Msw/(i·η·nr) / i·n回转', fmt(dv.motorTorque_Nm, 1) + ' / ' + fmt(dv.motorSpeedMax_rpm, 0), 'N·m / r/min');
+    add('回转', '马达需求排量 / 总流量', '2πMr/(Δp·ηmv) / nr·nmax·q选/(1000ηv)', fmt(dv.motorDisplacementRequired_cm3_rev, 1) + ' / ' + fmt(dv.motorFlowTotal_L_min, 1), 'cm³/rev / L/min');
+    add('回转', '回转功率', 'Msw·ω/η总', fmt(dv.power_kW, 1), 'kW');
+  }
+  var pp = r.pump;
+  pp.mechanisms.forEach(function (m) {
+    add('电机泵', m.name + ' 功率/流量/压力', '取自各机构计算', fmt(m.power_kW, 1) + ' / ' + fmt(m.flow_L_min, 1) + ' / ' + fmt(m.pressure_bar, 0), 'kW / L/min / bar');
+  });
+  add('电机泵', '功率合计 / 同时功率', 'ΣP / k同·ΣP（k同=' + p.pumpSimFactor + '）', fmt(pp.sumPower_kW, 1) + ' / ' + fmt(pp.simultaneousPower_kW, 1), 'kW');
+  add('电机泵', '电机总功率 / 余量', '基本数据栏 / 电机−同时功率', fmt(p.motorPower, 1) + ' / ' + fmt(pp.motorMargin_kW, 1), 'kW');
+  add('电机泵', '流量需求 Q需', 'max（单机构最大， k流·ΣQ）', fmt(pp.requiredFlow_L_min, 1), 'L/min');
+  add('电机泵', '泵流量 Qp / 需求排量', '泵数·qp·n·ηv/1000 / Q需换算', fmt(pp.pumpFlow_L_min, 1) + ' / ' + fmt(pp.requiredDisplacement_cm3_rev, 1), 'L/min / cm³/r');
+  add('电机泵', '最高回路压力 / 系统设定', 'max（各回路） / 设定值', fmt(pp.maxCircuitPressure_bar, 0) + ' / ' + fmt(p.pumpSysP, 0), 'bar');
   return out;
 }
 
 function checksHtml(r) {
-  var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks);
+  var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks, r.slew.checks, r.pump.checks);
   if (r.ct && r.ct.powerPass != null) all.push({ name: '恒张力补偿功率 ≤ 主电机总功率', pass: r.ct.powerPass });
   if (!all.length) return '';
   return '<h3>校核结论</h3><table><tr><th>项目</th><th>结论</th></tr>' +
@@ -103,17 +180,26 @@ function bookHtml(p, r, rs) {
   var today = new Date().toISOString().slice(0, 10);
   return '<div class="cover"><h2>起重机计算书</h2><p>' + esc(p.model || '（型号未填）') + ' · ' + esc(p.type) + '</p>' +
     '<p>项目：' + esc(p.project || '—') + '</p><p>编制：' + esc(p.author || '—') + '　校对：' + esc(p.checker || '—') + '　审核：' + esc(p.approver || '—') + '</p>' +
-    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一期首版生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
+    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一期生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
     '<h3>目录</h3><ol><li>总体与机构（1.1 概述 / 1.2 作业条件 / 1.3 基本技术数据 / 1.4 起升机构 / 1.5 折臂·伸缩机构 / 1.6 变幅机构 / 1.7 回转机构 / 1.8 电机和液压泵）</li>' +
     '<li>结构与零件强度（二期，未实现）</li><li>搁置状态（三期，未实现）</li><li>附录：DAF/载人/水下/恒张力核算与规范出处</li></ol>' +
     '<h3>1. 总体与机构</h3>' +
     '<p><b>1.2 作业条件：</b>海域 ' + (p.area === 'harbour' ? '港区/遮蔽' : '近海') + '，Hs=' + p.hs + ' m。DAF 口径见附录。</p>' +
     '<p><b>1.3 基本技术数据：</b>SWL ' + p.swl + ' t @ ' + p.radius + ' m，R ' + p.rmin + '–' + p.rmax + ' m，起升速度 ' + p.hoistSpeed + ' m/min，起升高度 ' + p.liftHeight + ' m，回转 ' + p.slewSpeed + ' r/min，主电机总功率 ' + p.motorPower + ' kW。</p>' +
-    '<p><b>1.4 起升机构 / 1.5–1.6 油缸：</b>见下表，公式带代入口径与结果；校核结论见表后。</p>' +
-    '<p class="src">1.7 回转机构、1.8 电机和液压泵全套为一期后续项，本首版未实现，不应据此送审。</p>' +
-    tableHtml(rs.filter(function (x) { return x.sec === '起升' || x.sec === '油缸'; })) +
-    '<h3>2. 结构与零件强度</h3><p>二期实现，本首版未计算。</p>' +
-    '<h3>3. 搁置状态</h3><p>三期实现，本首版未计算。</p>' +
+    '<p><b>1.4 起升机构：</b>见下表，公式带代入口径与结果。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '起升'; })) +
+    '<p><b>1.5 折臂机构 / 1.6 变幅·伸缩机构（控制油缸：' + esc(p.cylName) + '）：</b>几何推力由力矩平衡 ' +
+    'T=φd·ΣM/h(α) 仰角扫描求 Tmax（φh=' + p.geoPhiH + '，φd=' + p.geoPhiD + '，' +
+    (p.geoPhiDMode === 'load' ? 'φd 仅乘载荷力矩' : 'φd 乘总力矩') + '），' +
+    (p.cylThrust > 0 ? '油缸校核采用手动覆盖推力 ' + fmt(r.thrustUsed, 1) + ' kN。' : '油缸校核采用几何 Tmax。') + '</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '几何' || x.sec === '油缸'; })) +
+    '<p><b>1.7 回转机构：</b>总垂直力、倾覆力矩、摩擦/倾斜/风/惯性阻力矩、支承当量载荷、联接螺栓、' +
+    '减速机与齿轮、制动器、回转马达见下表；支承选型须另按厂家承载曲线核对当量载荷点。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '回转'; })) +
+    '<p><b>1.8 电机和液压泵：</b>各机构功率/流量/压力汇总、同时工作系数、电机与泵校核见下表。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '电机泵'; })) +
+    '<h3>2. 结构与零件强度</h3><p>二期实现，本版未计算。</p>' +
+    '<h3>3. 搁置状态</h3><p>三期实现，本版未计算。</p>' +
     '<h3>4. 附录：DAF / 载人 / 水下 / 恒张力核算</h3>' +
     '<p class="formula">K = α上/α下 = ' + p.alphaAbove + '/' + p.alphaBelow + ' = ' + fmt(r.daf.K, 3) +
     '；水上总倍数 = ' + fmt(r.daf.totalAbove, 3) + '；水下总倍数 = ' + fmt(r.daf.totalBelow, 3) + '</p>' +

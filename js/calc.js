@@ -183,5 +183,279 @@
     return r;
   }
 
-  return { daf: daf, constantTension: constantTension, hoist: hoist, cylinder: cylinder, G_DEFAULT: G_DEFAULT };
+
+  /*
+   * 油缸几何推力（折臂/变幅/伸缩通用，力矩平衡 + 角度扫描）
+   * 坐标：臂架铰点 O 为原点；油缸下铰点 B=(baseX, baseY) 固定（m）；
+   * 油缸上铰点 A 在臂架坐标系 (rodAlong, rodPerp)（沿臂/垂直臂，m），随仰角 α 旋转。
+   * 油缸力臂 h(α)=|(A−O)×unit(B−A)|；力矩平衡 T=φd·(M载+M臂+M风+M偏摆−M绳)/h。
+   * M载=φh·Q·x载，x载=Lc·cosα（Lc 吊点沿臂距离）；M臂=k1·Gb·x重心；
+   * M偏摆=Q·tan(偏摆角)·Lc·sinα；M绳=S·h绳（起升绳力矩，符号由用户以正值填入表示抵消）；
+   * 附加重量 extraWeights=[{weight_kN, along_m, perp_m}] 按臂架坐标旋转取水平力臂。
+   * φd 作业系数作用范围 phiDMode: 'total'（乘总力矩）或 'load'（仅乘载荷力矩），两种口径均见于依据文件。
+   * 无坐标时可用 constantArm_m 恒定力臂模式：T=(M1+M2−M3)/H（α=0 水平工况）。
+   * 出处：通用静力平衡；依据计算书 1.5.1（T=(M1+M2−M3)/H）与 1.6.1（T=φd·ΣM/(sinθ·r)，
+   * sinθ·r 即力臂 h）及伸缩臂表铰点坐标力矩平衡，回归复算一致（见测试）。
+   */
+  function cylinderGeometry(o) {
+    var Q = pos(o.load_kN, '起升载荷 Q');
+    var phiH = pos(o.phiH == null ? 1 : o.phiH, '动载系数 φh');
+    var phiD = pos(o.phiD == null ? 1 : o.phiD, '作业系数 φd');
+    var k1 = pos(o.k1 == null ? 1 : o.k1, '质量载荷系数 k1');
+    var Gb = Math.max(0, num(o.boomWeight_kN));
+    var Lc = pos(o.boomLength_m, '吊点沿臂距离 Lc');
+    var lg = num(o.boomCgAlong_m), lgPerp = num(o.boomCgPerp_m);
+    var sway = num(o.swayAngle_deg) * Math.PI / 180;
+    var windM = num(o.windMoment_kNm);
+    var ropeM = num(o.ropeTension_kN) * num(o.ropeArm_m);
+    var extras = o.extraWeights || [];
+    var aMin = num(o.alphaMin_deg), aMax = o.alphaMax_deg == null ? aMin : num(o.alphaMax_deg);
+    var step = pos(o.alphaStep_deg == null ? 1 : o.alphaStep_deg, '扫描步长');
+    if (aMax < aMin) throw new Error('仰角范围 αmax < αmin');
+    var useCoord = o.baseX_m != null && o.rodAlong_m != null;
+    var samples = [];
+    for (var a = aMin; a <= aMax + 1e-9; a += step) {
+      var rad = a * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      var xLoad = Lc * cos;
+      var mLoad = phiH * Q * xLoad;
+      var mBoom = k1 * Gb * (lg * cos - lgPerp * sin);
+      var mExtra = 0;
+      extras.forEach(function (w) { mExtra += num(w.weight_kN) * (num(w.along_m) * cos - num(w.perp_m) * sin); });
+      var mSway = Q * Math.tan(sway) * Lc * sin;
+      var mSum = (o.phiDMode === 'load')
+        ? phiD * mLoad + mBoom + mExtra + windM + mSway - ropeM
+        : phiD * (mLoad + mBoom + mExtra + windM + mSway - ropeM);
+      var arm, cylLen = null;
+      if (useCoord) {
+        var Ax = num(o.rodAlong_m) * cos - num(o.rodPerp_m) * sin;
+        var Ay = num(o.rodAlong_m) * sin + num(o.rodPerp_m) * cos;
+        var dx = num(o.baseX_m) - Ax, dy = num(o.baseY_m) - Ay;
+        cylLen = Math.hypot(dx, dy);
+        if (!(cylLen > 0)) throw new Error('油缸铰点重合，几何无效');
+        arm = Math.abs(Ax * dy / cylLen - Ay * dx / cylLen);
+      } else {
+        arm = pos(o.constantArm_m, '油缸力臂 H');
+      }
+      if (!(arm > 1e-6)) throw new Error('油缸力臂为零（α=' + a + '°），几何无效');
+      samples.push({ alpha_deg: a, thrust_kN: mSum / arm, moment_kNm: mSum, arm_m: arm, cylinderLength_m: cylLen,
+        mLoad_kNm: mLoad, mBoom_kNm: mBoom, mExtra_kNm: mExtra, mSway_kNm: mSway });
+      if (a === aMax) break;
+      if (a + step > aMax && a < aMax) a = aMax - step; // 保证扫到 αmax
+    }
+    var maxS = samples[0], minS = samples[0], lenMin = Infinity, lenMax = -Infinity;
+    samples.forEach(function (s) {
+      if (s.thrust_kN > maxS.thrust_kN) maxS = s;
+      if (s.thrust_kN < minS.thrust_kN) minS = s;
+      if (s.cylinderLength_m != null) { lenMin = Math.min(lenMin, s.cylinderLength_m); lenMax = Math.max(lenMax, s.cylinderLength_m); }
+    });
+    return { thrustMax_kN: maxS.thrust_kN, alphaAtMax_deg: maxS.alpha_deg, thrustMin_kN: minS.thrust_kN,
+      alphaAtMin_deg: minS.alpha_deg, momentAtMax_kNm: maxS.moment_kNm, armAtMax_m: maxS.arm_m,
+      mLoadAtMax_kNm: maxS.mLoad_kNm, mBoomAtMax_kNm: maxS.mBoom_kNm,
+      cylinderLengthMin_m: isFinite(lenMin) ? lenMin : null, cylinderLengthMax_m: isFinite(lenMax) ? lenMax : null,
+      stroke_m: isFinite(lenMin) ? lenMax - lenMin : null, samples: samples };
+  }
+
+  /* 联接螺栓（回转支承）：P=4M/(n·D)−Q/n；预紧 Pg=0.7·As·σs；n安全=保证载荷/P。
+   * 出处：通用公式，依据计算书 1.7.4 回归复算一致。M/Q 为当量倾覆力矩/轴向载荷。 */
+  function boltCheck(o) {
+    var M = pos(o.moment_kNm, '当量倾覆力矩 M'), Q = num(o.axial_kN);
+    var n = pos(o.boltCount, '螺栓数量'), D = pos(o.pitchDiameter_mm, '螺栓节圆直径') / 1000;
+    var P = 4 * M / (n * D) - Q / n;
+    var r = { boltLoad_kN: P, checks: [] };
+    if (o.stressArea_mm2 && o.yield_MPa) {
+      r.preload_kN = num(o.preloadFactor == null ? 0.7 : o.preloadFactor) * num(o.stressArea_mm2) * num(o.yield_MPa) / 1000;
+      r.checks.push({ name: '螺栓预紧力 > 最大螺栓载荷', pass: r.preload_kN > P, value: r.preload_kN });
+    }
+    if (o.proofLoad_kN) {
+      r.safety = num(o.proofLoad_kN) / P;
+      if (o.safetyRequired) r.checks.push({ name: '螺栓安全系数 ≥ ' + o.safetyRequired, pass: r.safety >= num(o.safetyRequired), value: r.safety });
+    }
+    return r;
+  }
+
+  /* 回转驱动链：减速机/齿轮/制动器/马达。Msw 等效阻力矩、Mmax 最大阻力矩（kN·m）。
+   * 总速比 i=i1·Z2/Z1；减速机所需输出扭矩 Tj=Mmax/(nr·(Z2/Z1)·η啮合)；
+   * 承载能力 Mcap=nr·T额定·(Z2/Z1)·η啮合；齿轮圆周力 Nt=2Tj/(m·Z1)；
+   * 制动 MZ=Tz·i·nr，安全系数 MZ/Mmax；马达 Mr=Msw/(i·η减速·η啮合·nr)；
+   * nmax=i·n回转；qm=2πMr/(Δp·ηmv)；Q=nr·nmax·q选/(1000·ηv)；功率 P=Msw·ω/η总。
+   * 出处：通用传动/液压公式，依据计算书 1.7.5–1.7.6 与伸缩臂表回转节回归复算（见测试；
+   * 个别原文数值自相不一致处见缺口清单，本模块按通用公式计算）。 */
+  function slewDrive(o) {
+    var Msw = pos(o.equivalentMoment_kNm, '等效阻力矩 Msw');
+    var Mmax = pos(o.maxMoment_kNm == null ? Msw : o.maxMoment_kNm, '最大阻力矩 Mmax');
+    var nr = Math.max(1, num(o.driveCount, 1));
+    var ratioGear = pos(o.ringTeeth, '齿圈齿数 Z2') / pos(o.pinionTeeth, '小齿轮齿数 Z1');
+    var i = pos(o.reducerRatio, '减速机速比 i1') * ratioGear;
+    var etaMesh = pos(o.meshEfficiency == null ? 0.97 : o.meshEfficiency, '啮合效率');
+    var r = { totalRatio: i, gearRatio: ratioGear, checks: [] };
+    r.reducerTorqueRequired_Nm = Mmax * 1000 / (nr * ratioGear * etaMesh);
+    if (o.reducerRatedTorque_Nm) {
+      r.reducerCapacity_kNm = nr * num(o.reducerRatedTorque_Nm) * ratioGear * etaMesh / 1000;
+      r.checks.push({ name: '减速机额定扭矩 ≥ 所需输出扭矩', pass: num(o.reducerRatedTorque_Nm) >= r.reducerTorqueRequired_Nm, value: r.reducerTorqueRequired_Nm });
+      r.checks.push({ name: '回转承载能力 ≥ 最大阻力矩', pass: r.reducerCapacity_kNm >= Mmax, value: r.reducerCapacity_kNm });
+    }
+    if (o.module_mm) {
+      r.gearTangentialForce_kN = 2 * r.reducerTorqueRequired_Nm / (num(o.module_mm) * num(o.pinionTeeth));
+      if (o.gearForceMax_kN) r.checks.push({ name: '齿轮圆周力 ≤ 许用圆周力', pass: r.gearTangentialForce_kN <= num(o.gearForceMax_kN), value: r.gearTangentialForce_kN });
+    }
+    if (o.brakeTorque_Nm) {
+      r.brakeMoment_kNm = num(o.brakeTorque_Nm) * i * nr / 1000;
+      r.brakeSafety = r.brakeMoment_kNm / Mmax;
+      var req = num(o.brakeSafetyRequired == null ? 1.5 : o.brakeSafetyRequired);
+      r.checks.push({ name: '制动安全系数 ≥ ' + req, pass: r.brakeSafety >= req, value: r.brakeSafety });
+    }
+    var etaRed = pos(o.reducerEfficiency == null ? 0.93 : o.reducerEfficiency, '减速机效率');
+    r.motorTorque_Nm = Msw * 1000 / (i * etaRed * etaMesh * nr);
+    var nSlew = num(o.slewSpeed_rpm);
+    if (nSlew > 0) {
+      r.motorSpeedMax_rpm = i * nSlew;
+      var omega = 2 * Math.PI * nSlew / 60;
+      r.power_kW = Msw * omega / pos(o.totalEfficiency == null ? 0.65 : o.totalEfficiency, '回转总效率');
+    }
+    var dp = num(o.motorPressureDrop_bar);
+    if (dp > 0) {
+      var etaMv = pos(o.motorMechEfficiency == null ? 0.96 : o.motorMechEfficiency, '马达机械效率');
+      r.motorDisplacementRequired_cm3_rev = 2 * Math.PI * r.motorTorque_Nm / ((dp / 10) * etaMv);
+      var qSel = num(o.motorDisplacementSelected_cm3_rev) || r.motorDisplacementRequired_cm3_rev;
+      r.motorDisplacementSelected_cm3_rev = qSel;
+      if (r.motorSpeedMax_rpm) {
+        var etaV = pos(o.motorVolEfficiency == null ? 0.96 : o.motorVolEfficiency, '马达容积效率');
+        r.motorFlowTotal_L_min = nr * r.motorSpeedMax_rpm * qSel / 1000 / etaV;
+      }
+    }
+    return r;
+  }
+
+  /*
+   * 回转机构 1.7 全套
+   * 总垂直力 Gp=φh(SWL+q)g+Gb+Gt+G其他；总倾覆力矩 M=φh(SWL+q)g·R+Gb·lb+Gt·lt；
+   * 摩擦（两种模型）：'simple' Mf=½·f·d0·(Gp/cosλ+H/cosλ+2M/(d0·cosλ))（伸缩臂表 4.4.3）；
+   *   'rolling' φ=acos(Gp·d0/(k·M))，ΣN=Gp(1−2φ/π)/sinλ+2kM·sinφ/(cosλ·d0·π)，Mf=ΣN·μ·d0/2
+   *   （依据计算书 1.7.2.1，Mf 回归复算一致）；
+   * 倾斜 Ms=[(SWL+q)g·R+Gb·lb+Gt·lt]·sinβ，β=acos(cos横倾·cos纵倾)，等效 Mseq=0.7Ms；
+   * 风 Mw=k风·(C·q·A·l/1000 + C塔·q·A塔·l塔/1000 + F载·R)，F载=载荷风力系数×(SWL+q)g，
+   *   等效 Mweq=0.7Mw（k风/等效系数可调，默认 0.6/0.7 见依据计算书 1.7.2.3）；
+   * 惯性 Mp=(J载+J臂)·ω/t，J载=(SWL+q)·1000·R²，J臂=Gb·1000/g·rg²（通用刚体公式，
+   *   与依据文件两种写法等价，回归复算一致）；
+   * 等效阻力矩 Msw=Mf+Mseq+Mweq；最大阻力矩 Mmax=Mf+Ms+Mw+Mp（保守组合，见缺口清单注）；
+   * 支承当量 Fa'=fs(ka·Gp+kr·H)，M'=fs·ka·M，H=Gp·tanβ+风力水平分量；
+   * 螺栓/驱动链见 boltCheck/slewDrive。resistanceOverride_kNm 可覆盖 Msw/Mmax 做驱动选型。
+   */
+  function slew(o) {
+    var g = num(o.g, G_DEFAULT) || G_DEFAULT;
+    var load_kN = (pos(o.swl_t, 'SWL') + Math.max(0, num(o.rigging_t))) * g;
+    var phiH = pos(o.phiH == null ? 1.1 : o.phiH, '动载系数 φh');
+    var Gb = Math.max(0, num(o.boomWeight_kN)), Gt = Math.max(0, num(o.towerWeight_kN));
+    var Go = Math.max(0, num(o.otherWeight_kN));
+    var R = pos(o.radius_m, '幅度 R'), lb = num(o.boomCgRadius_m), lt = num(o.towerCgRadius_m);
+    var Gp = phiH * load_kN + Gb + Gt + Go;
+    var overturn = phiH * load_kN * R + Gb * lb + Gt * lt;
+    var beta = Math.acos(Math.cos(num(o.heel_deg) * Math.PI / 180) * Math.cos(num(o.trim_deg) * Math.PI / 180));
+    var q = Math.max(0, num(o.windPressure_Pa));
+    var windForceBoom = num(o.windCoeff == null ? 1.6 : o.windCoeff) * q * num(o.windArea_m2) / 1000;
+    var windForceTower = num(o.towerWindCoeff == null ? 1.6 : o.towerWindCoeff) * q * num(o.towerWindArea_m2) / 1000;
+    var windForceLoad = num(o.loadWindCoeff == null ? 0.037 : o.loadWindCoeff) * load_kN;
+    var H = Gp * Math.tan(beta) + windForceBoom + windForceTower + windForceLoad;
+    var d0 = pos(o.bearingRaceDiameter_m, '滚道直径 d0');
+    var lambda = num(o.pressureAngle_deg == null ? 45 : o.pressureAngle_deg) * Math.PI / 180;
+    var Mf, sigmaN = null;
+    if (o.frictionModel === 'rolling') {
+      var k = pos(o.stiffnessK == null ? 4.5 : o.stiffnessK, '刚度系数 k');
+      var cosPhi = Math.max(-1, Math.min(1, Gp * d0 / (k * overturn)));
+      var phi = Math.acos(cosPhi);
+      sigmaN = Gp * (1 - 2 * phi / Math.PI) / Math.sin(lambda) +
+        2 * k * overturn * Math.sin(phi) / (Math.cos(lambda) * d0 * Math.PI);
+      Mf = sigmaN * pos(o.frictionCoeff == null ? 0.01 : o.frictionCoeff, '摩擦系数 μ') * d0 / 2;
+    } else {
+      var f = pos(o.frictionCoeff == null ? 0.005 : o.frictionCoeff, '摩擦系数 f');
+      Mf = 0.5 * f * d0 * (Gp / Math.cos(lambda) + H / Math.cos(lambda) + 2 * overturn / (d0 * Math.cos(lambda)));
+    }
+    var Ms = (load_kN * R + Gb * lb + Gt * lt) * Math.sin(beta);
+    var eqFactor = num(o.equivalentFactor == null ? 0.7 : o.equivalentFactor);
+    var Mw = num(o.windFactor == null ? 0.6 : o.windFactor) *
+      (windForceBoom * num(o.windArm_m) + windForceTower * num(o.towerWindArm_m) + windForceLoad * R);
+    var omega = 2 * Math.PI * num(o.slewSpeed_rpm) / 60;
+    var tStart = pos(o.startTime_s == null ? 6 : o.startTime_s, '启动/制动时间');
+    var rg = num(o.boomRadiusGyration_m) || lb;
+    var Jload = load_kN * 1000 / g * R * R;
+    var Jboom = Gb * 1000 / g * rg * rg + Gt * 1000 / g * lt * lt;
+    var Mp = (Jload + Jboom) * omega / tStart / 1000;
+    var MpLoad = Jload * omega / tStart / 1000;
+    var Msw = Mf + eqFactor * Ms + eqFactor * Mw;
+    var Mmax = Mf + Ms + Mw + Mp;
+    if (o.resistanceOverride_kNm > 0) { Msw = num(o.resistanceOverride_kNm); Mmax = Math.max(Mmax, Msw); }
+    var fs = pos(o.dutyFactor_fs == null ? 1.5 : o.dutyFactor_fs, '工况系数 fs');
+    var ka = num(o.ka == null ? 1 : o.ka), kr = num(o.kr);
+    var FaEq = fs * (ka * Gp + kr * H), MEq = fs * ka * overturn;
+    var r = { verticalForce_kN: Gp, overturnMoment_kNm: overturn, horizontalForce_kN: H,
+      tiltAngle_deg: beta * 180 / Math.PI, frictionMoment_kNm: Mf, sigmaN_kN: sigmaN,
+      tiltMoment_kNm: Ms, tiltMomentEq_kNm: eqFactor * Ms, windMoment_kNm: Mw, windMomentEq_kNm: eqFactor * Mw,
+      inertiaMoment_kNm: Mp, inertiaLoadMoment_kNm: MpLoad,
+      equivalentMoment_kNm: Msw, maxMoment_kNm: Mmax,
+      bearingAxialEq_kN: FaEq, bearingMomentEq_kNm: MEq, checks: [] };
+    if (o.bearingAxialAllow_kN) r.checks.push({ name: '支承当量轴向力 ≤ 许用值', pass: FaEq <= num(o.bearingAxialAllow_kN), value: FaEq });
+    if (o.bearingMomentAllow_kNm) r.checks.push({ name: '支承当量倾覆力矩 ≤ 许用值', pass: MEq <= num(o.bearingMomentAllow_kNm), value: MEq });
+    if (o.boltCount) {
+      r.bolt = boltCheck({ moment_kNm: MEq, axial_kN: FaEq, boltCount: o.boltCount,
+        pitchDiameter_mm: o.boltPitchDiameter_mm, proofLoad_kN: o.boltProofLoad_kN,
+        stressArea_mm2: o.boltStressArea_mm2, yield_MPa: o.boltYield_MPa,
+        preloadFactor: o.boltPreloadFactor, safetyRequired: o.boltSafetyRequired });
+      r.checks = r.checks.concat(r.bolt.checks);
+    }
+    if (o.reducerRatio && o.ringTeeth && o.pinionTeeth) {
+      r.drive = slewDrive(Object.assign({}, o, { equivalentMoment_kNm: Msw, maxMoment_kNm: Mmax }));
+      r.checks = r.checks.concat(r.drive.checks);
+    }
+    return r;
+  }
+
+  /*
+   * 电机和液压泵 1.8
+   * mechanisms=[{name, power_kW, flow_L_min, pressure_bar}] 各机构需求（功率为输入功率口径）；
+   * 同时功率 P同=k同·ΣP，电机校核 ΣP电机≥P同；
+   * 流量需求 Q需=max(单机构最大流量, k流·ΣQ)；泵流量 Qp=泵数·qp·n·ηv/1000，
+   * 需求排量 qp需=Q需·1000/(泵数·n·ηv)；系统压力需≥各回路最高压力且≤泵额定压力；
+   * 液压功率 P液=Q·p/(600·η)（Q L/min、p bar）。出处：通用公式；
+   * 泵流量式与伸缩臂表 5.5 节回归复算一致（Q=qp·n·ηv/1000）。
+   */
+  function powerPump(o) {
+    var mechs = (o.mechanisms || []).filter(function (m) { return m && (num(m.power_kW) > 0 || num(m.flow_L_min) > 0); });
+    if (!mechs.length) throw new Error('至少填一个机构的功率/流量');
+    var sumP = 0, sumQ = 0, maxQ = 0, maxP = 0;
+    mechs.forEach(function (m) {
+      sumP += Math.max(0, num(m.power_kW)); sumQ += Math.max(0, num(m.flow_L_min));
+      maxQ = Math.max(maxQ, num(m.flow_L_min)); maxP = Math.max(maxP, num(m.pressure_bar));
+    });
+    var kSim = num(o.simultaneityFactor == null ? 0.75 : o.simultaneityFactor);
+    var kFlow = num(o.flowSimultaneityFactor == null ? kSim : o.flowSimultaneityFactor);
+    var r = { mechanisms: mechs, sumPower_kW: sumP, simultaneousPower_kW: kSim * sumP,
+      sumFlow_L_min: sumQ, maxSingleFlow_L_min: maxQ,
+      requiredFlow_L_min: Math.max(maxQ, kFlow * sumQ), maxCircuitPressure_bar: maxP, checks: [] };
+    var motorTotal = num(o.motorPowerTotal_kW);
+    if (motorTotal > 0) {
+      r.motorMargin_kW = motorTotal - r.simultaneousPower_kW;
+      r.checks.push({ name: '电机总功率 ≥ 同时功率需求', pass: motorTotal >= r.simultaneousPower_kW, value: r.simultaneousPower_kW });
+    }
+    var pumpCount = Math.max(1, num(o.pumpCount, 1));
+    var nPump = num(o.pumpSpeed_rpm), etaV = pos(o.pumpVolEfficiency == null ? 0.95 : o.pumpVolEfficiency, '泵容积效率');
+    if (nPump > 0) {
+      r.requiredDisplacement_cm3_rev = r.requiredFlow_L_min * 1000 / (pumpCount * nPump * etaV);
+      if (o.pumpDisplacement_cm3_rev) {
+        r.pumpFlow_L_min = pumpCount * num(o.pumpDisplacement_cm3_rev) * nPump * etaV / 1000;
+        r.checks.push({ name: '泵流量 ≥ 流量需求', pass: r.pumpFlow_L_min >= r.requiredFlow_L_min, value: r.pumpFlow_L_min });
+      }
+    }
+    var pSys = num(o.systemPressure_bar);
+    if (pSys > 0) {
+      r.checks.push({ name: '系统设定压力 ≥ 最高回路压力', pass: pSys >= maxP, value: pSys });
+      if (o.pumpRatedPressure_bar) r.checks.push({ name: '系统设定压力 ≤ 泵额定压力', pass: pSys <= num(o.pumpRatedPressure_bar), value: pSys });
+      var etaTot = pos(o.pumpTotalEfficiency == null ? 0.85 : o.pumpTotalEfficiency, '泵总效率');
+      r.hydraulicPowerAtRequired_kW = r.requiredFlow_L_min * pSys / 600 / etaTot;
+    }
+    return r;
+  }
+
+  return { daf: daf, constantTension: constantTension, hoist: hoist, cylinder: cylinder,
+    cylinderGeometry: cylinderGeometry, slew: slew, slewDrive: slewDrive, boltCheck: boltCheck,
+    powerPump: powerPump, G_DEFAULT: G_DEFAULT };
 });
