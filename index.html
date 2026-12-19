@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>crane-calc-book · 海工吊/船吊计算书生成器（一/二期）</title>
+<title>crane-calc-book · 海工吊/船吊计算书生成器（一/二/三期）</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="no-print">
   <h1>海工吊 / 船吊计算书生成器</h1>
-  <p class="sub">crane-calc-book · 一/二期（DAF + 机构液压 + 结构与零件强度）· 静态网页，参数只在本机浏览器计算，不上传。</p>
+  <p class="sub">crane-calc-book · 一/二/三期（DAF + 机构液压 + 结构强度 + 搁置/载人/水下）· 静态网页，参数只在本机浏览器计算，不上传。</p>
   <p class="warn">免责声明：本工具为初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审。规范只引条款号，送审以持证规范原文与厂家计算书为准。</p>
 </header>
 
@@ -32,7 +32,7 @@
     <label>起升速度 V (m/min)<input name="hoistSpeed" type="number" step="any" value="10"></label>
     <label>起升高度 Hmax (m)<input name="liftHeight" type="number" step="any" value="60"></label>
     <label>回转速度 (r/min)<input name="slewSpeed" type="number" step="any" value="0.5"></label>
-    <label>主电机总功率 (kW)<input name="motorPower" type="number" step="any" value="180"></label>
+    <label>主电机总功率 (kW)<input name="motorPower" type="number" step="any" value="220"></label>
     <label>吊钩/索具重量 q (t)<input name="rigging" type="number" step="any" value="1.2"></label>
     <label>g (m/s²)<input name="g" type="number" step="any" value="9.81"></label>
   </fieldset>
@@ -279,6 +279,58 @@
     <label>油缸支撑座侧板厚 B (mm)<input name="cylPinPlateB" type="number" step="any" value="50"></label>
     <p class="hint">油缸轴载荷自动取控制油缸单缸推力（几何 Tmax 或手动覆盖 ÷ 缸数），简支集中载荷 M=F·L/4；臂架轴承为摆动近似静载校核。</p>
   </fieldset>
+
+  <fieldset><legend>14. 多工况载荷表 / 载人 / 水下深化（三期）</legend>
+    <label>载荷表（每行 半径m,SWL t）<textarea name="chartCases" rows="6">11,50
+12,40
+15,30
+19.5,20
+27.5,10
+36,5</textarea></label>
+    <label>吊钩/索具重量 (t)<input name="chartHook" type="number" step="any" value="1.2"></label>
+    <label>钢丝绳线密度 (kg/m)<input name="chartRopeDensity" type="number" step="any" value="8"></label>
+    <label>水上放绳长度 (m)<input name="chartPaidAbove" type="number" step="any" value="60"></label>
+    <label>水下总放绳长度 (m，含臂端至水面）<input name="chartPaidBelow" type="number" step="any" value="50"></label>
+    <label>载人实际总重 (t，含吊篮/人员）<input name="persGross" type="number" step="any" value="2"></label>
+    <label>载人绳实际安全系数<input name="persRopeActual" type="number" step="any" value="10"></label>
+    <label>载人吊具额定 (kN)<input name="persSlingRated" type="number" step="any" value="50"></label>
+    <label>吊篮额定 (kN)<input name="persBasketRated" type="number" step="any" value="250"></label>
+    <label>载人 Hs 上限 (m)<input name="persHsLimit" type="number" step="any" value="2"></label>
+    <label>载人风速上限 (m/s)<input name="persWindLimit" type="number" step="any" value="10"></label>
+    <label>当前风速 (m/s)<input name="persWindActual" type="number" step="any" value="8"></label>
+    <label class="check"><input name="persCTLocked" type="checkbox" checked> 载人时恒张力已锁定停用</label>
+    <label class="check"><input name="optAHC" type="checkbox"> 带 AHC（运动补偿）</label>
+    <label class="check"><input name="persAHCLocked" type="checkbox" checked> 载人时 AHC 已锁定停用</label>
+    <p class="hint">逐工况：q上/q下=吊钩索具+绳线密度×放绳长度；水下上限=K(SWL+q上)−q下，有效K=水下上限/SWL；载人上限=50%货物SWL。载人环境上限为用户填入判定值，送审以持证规范与厂家手册为准。</p>
+  </fieldset>
+
+  <fieldset><legend>15. 搁置状态（第 3 章，工况Ⅲ）</legend>
+    <label class="check"><input name="optStowed" type="checkbox" checked> 搁置状态计算</label>
+    <label>搁置风速 (m/s)<input name="stowWindSpeed" type="number" step="any" value="55"></label>
+    <label>风力系数 C1<input name="stowWindCoeff" type="number" step="any" value="1.6"></label>
+    <label>倾斜角 θ (°)<input name="stowTilt" type="number" step="any" value="30"></label>
+    <label>垂向加速度 (g)<input name="stowAccelV" type="number" step="any" value="1"></label>
+    <label>水平加速度 (g)<input name="stowAccelH" type="number" step="any" value="0.5"></label>
+    <label>臂架质量 (kg)<input name="stowBoomMass" type="number" step="any" value="14000"></label>
+    <label>臂架重心高 (m)<input name="stowBoomH" type="number" step="any" value="4.4"></label>
+    <label>臂架迎风面积 (m²)<input name="stowBoomArea" type="number" step="any" value="30"></label>
+    <label>塔身质量 (kg)<input name="stowTowerMass" type="number" step="any" value="18000"></label>
+    <label>塔身重心高 (m)<input name="stowTowerH" type="number" step="any" value="3.7"></label>
+    <label>塔身迎风面积 (m²)<input name="stowTowerArea" type="number" step="any" value="8"></label>
+    <label>机房/其他质量 (kg)<input name="stowOtherMass" type="number" step="any" value="4000"></label>
+    <label>机房重心高 (m)<input name="stowOtherH" type="number" step="any" value="1.1"></label>
+    <label>机房迎风面积 (m²)<input name="stowOtherArea" type="number" step="any" value="7"></label>
+    <label>校核截面 A (mm²，0=基柱截面）<input name="stowArea" type="number" step="any" value="0"></label>
+    <label>校核截面 W (mm³，0=基柱截面）<input name="stowModulus" type="number" step="any" value="0"></label>
+    <label>搁置支座距铰点 (m)<input name="stowSupportDist" type="number" step="any" value="10"></label>
+    <label>臂架重心距铰点 (m)<input name="stowBoomCgDist" type="number" step="any" value="6"></label>
+    <label>搁置载荷系数 k<input name="stowLoadFactor" type="number" step="any" value="1.5"></label>
+    <label>搁置销径 (mm)<input name="stowPinD" type="number" step="any" value="120"></label>
+    <label>搁置销支承跨距 (mm)<input name="stowPinSpan" type="number" step="any" value="200"></label>
+    <label>支座侧板厚 (mm)<input name="stowPlateB" type="number" step="any" value="40"></label>
+    <label>支座侧板数<input name="stowPlateN" type="number" step="any" value="2"></label>
+    <p class="hint">口径：q=0.613v²，F=C1·q·A；Q=(cosθ+a垂)mg；工况A Fx=a水·mg(+塔身风力)、Fy=sinθ·mg；工况B Fy=(sinθ+a水)mg+风力。风速/加速度/倾斜均可调，送审口径须厂家/船级社确认。</p>
+  </fieldset>
   <div class="actions">
     <button type="button" id="btnCalc">计算并生成计算书</button>
     <button type="button" id="btnPrint">打印 / 另存 PDF</button>
@@ -290,7 +342,7 @@
 <section id="results" class="no-print"></section>
 <section id="book"></section>
 </main>
-<footer class="no-print"><p>crane-calc-book 一/二期 · 未完成项（搁置状态等三期）见 README 与 docs/公式出处与缺口清单.md。</p></footer>
+<footer class="no-print"><p>crane-calc-book 一/二/三期 · 未完成项见 README 与 docs/公式出处与缺口清单.md。</p></footer>
 <script src="js/calc.js"></script>
 <script src="js/app.js"></script>
 </body>

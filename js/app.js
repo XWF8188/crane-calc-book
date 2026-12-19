@@ -25,7 +25,12 @@ function readParams() {
    'frontQi','frontLi','frontQ','frontLq','frontS','mainQi','mainLi','mainQ','mainLq','mainS',
    'shaftYield','shaftN','plateAllow','pinSupD','pinSupR','pinSupM','pinSupPlateB','pinSupPlateN',
    'pinSheaveD','pinSheaveF','pinSheaveSpan','pinSheavePlateB','bearingLoad','bearingRatedStatic',
-   'bearingRatedDyn','bearingReq','cylPinD','cylPinSpan','cylPinPlateB'
+   'bearingRatedDyn','bearingReq','cylPinD','cylPinSpan','cylPinPlateB',
+   'chartHook','chartRopeDensity','chartPaidAbove','chartPaidBelow','persGross','persRopeActual',
+   'persSlingRated','persBasketRated','persHsLimit','persWindLimit','persWindActual',
+   'stowWindSpeed','stowWindCoeff','stowTilt','stowAccelV','stowAccelH','stowBoomMass','stowBoomH','stowBoomArea',
+   'stowTowerMass','stowTowerH','stowTowerArea','stowOtherMass','stowOtherH','stowOtherArea',
+   'stowArea','stowModulus','stowSupportDist','stowBoomCgDist','stowLoadFactor','stowPinD','stowPinSpan','stowPlateB','stowPlateN'
   ].forEach(function (k) { p[k] = p[k] === '' || p[k] == null ? null : Number(p[k]); });
   ['tower','front','main','base'].forEach(function (pre) {
     ['B','H','Tt','Tb','Ts','D','T','Len','Mu','Axial','Moment','Shear'].forEach(function (suf) {
@@ -33,6 +38,7 @@ function readParams() {
     });
   });
   p.optPersonnel = !!p.optPersonnel; p.optSubsea = !!p.optSubsea; p.optCT = !!p.optCT;
+  p.persCTLocked = !!p.persCTLocked; p.optAHC = !!p.optAHC; p.persAHCLocked = !!p.persAHCLocked; p.optStowed = !!p.optStowed;
   return p;
 }
 
@@ -139,7 +145,60 @@ function compute(p) {
   var structure = { mat: mat, combo: combo, tower: tower, towerPlate: towerPlate, front: front, main: main,
     base: base, baseShell: baseShell, shaftAllow: shaftAllow, pinSup: pinSup, pinSheave: pinSheave,
     sheaveF: sheaveF, bearing: bearing, pinCyl: pinCyl, cylPinLoad: cylPinLoad };
-  return { daf: daf, hoist: hoist, geo: geo, thrustUsed: thrustUsed, cyl: cyl, slew: slew, pump: pump, ct: ct, structure: structure };
+  // --- 三期 搁置 / 载人水下深化 / 厂家清单 ---
+  var chartCases = String(p.chartCases || '').split(/\n+/).map(function (line) { return line.trim(); })
+    .filter(Boolean).map(function (line) {
+      var parts = line.split(/[,，\s]+/).filter(Boolean);
+      if (parts.length < 2 || !(Number(parts[0]) > 0) || !(Number(parts[1]) > 0))
+        throw new Error('载荷表格式应为每行「半径,SWL」：' + line);
+      return { radius_m: Number(parts[0]), swl_t: Number(parts[1]) };
+    });
+  var chart = C.loadChart({ cases: chartCases, alphaAbove: p.alphaAbove, alphaBelow: p.alphaBelow,
+    alphaBelowMin: p.alphaBelowMin, psiCZ: p.psi, hookRigging_t: p.chartHook,
+    ropeDensity_kg_m: p.chartRopeDensity, paidOutAbove_m: p.chartPaidAbove, paidOutBelow_m: p.chartPaidBelow,
+    ropeSafetyCargo: p.ropeSafetyReq, ctAvailablePower_kW: p.optCT ? p.motorPower : 0,
+    ctCompSpeed_mps: p.ctSpeed, ctEfficiency: p.ctEta, g: p.g });
+  var persLimit = chart.rows.reduce(function (m, x) { return Math.min(m, x.personnelSwlLimit_t); }, Infinity);
+  var personnel = p.optPersonnel ? C.personnelCheck({ personnelGross_t: p.persGross,
+    personnelLimit_t: isFinite(persLimit) ? persLimit : daf.personnelSwlLimit_t, g: p.g,
+    ropeSafetyCargo: p.ropeSafetyReq, ropeSafetyActual: p.persRopeActual,
+    slingRated_kN: p.persSlingRated, basketRated_kN: p.persBasketRated,
+    hsActual_m: p.hs, hsLimit_m: p.persHsLimit, windActual_mps: p.persWindActual, windLimit_mps: p.persWindLimit,
+    constantTensionEnabled: p.optCT, constantTensionLocked: p.persCTLocked,
+    ahcEnabled: p.optAHC, ahcLocked: p.persAHCLocked }) : null;
+  var stowed = null;
+  if (p.optStowed) {
+    var windOf = function (area) { return C.stowedWind({ windSpeed_mps: p.stowWindSpeed, windCoeff: p.stowWindCoeff, area_m2: area }); };
+    var wBoom = windOf(p.stowBoomArea), wTower = windOf(p.stowTowerArea), wOther = windOf(p.stowOtherArea);
+    var comps = [
+      { name: '臂架', mass_kg: p.stowBoomMass, height_m: p.stowBoomH, windForce_kN: wBoom.force_kN },
+      { name: '塔身', mass_kg: p.stowTowerMass, height_m: p.stowTowerH, windForce_kN: wTower.force_kN, windInCaseA: true },
+      { name: '机房/其他', mass_kg: p.stowOtherMass, height_m: p.stowOtherH, windForce_kN: wOther.force_kN }];
+    var stowOpts = { components: comps, tilt_deg: p.stowTilt, verticalAccel_g: p.stowAccelV,
+      horizontalAccel_g: p.stowAccelH, g: p.g };
+    var caseA = C.stowedCase(Object.assign({}, stowOpts, { mode: 'A' }));
+    var caseB = C.stowedCase(Object.assign({}, stowOpts, { mode: 'B' }));
+    var secA = p.stowArea > 0 ? p.stowArea : base.section.area_mm2;
+    var secW = p.stowModulus > 0 ? p.stowModulus : base.section.Wx_mm3;
+    var memberOf = function (cs, nm) { return C.stowedMember({ name: nm, area_mm2: secA, Wx_mm3: secW,
+      vertical_kN: cs.vertical_kN, moment_kNm: cs.moment_kNm, shear_kN: cs.shear_kN,
+      allowable_MPa: mat.allowable_MPa, length_mm: p.baseLen, mu: p.baseMu,
+      radiusGyration_mm: Math.min(base.section.rx_mm || 1e9, base.section.ry_mm || 1e9),
+      yield_MPa: p.matYield, youngsModulus_MPa: p.matE, bucklingSafety: p.strBuckleN }); };
+    var support = C.stowedSupport({ boomWeight_kN: p.stowBoomMass * p.g / 1000,
+      cgDist_m: p.stowBoomCgDist, supportDist_m: p.stowSupportDist, loadFactor: p.stowLoadFactor,
+      pinDiameter_mm: p.stowPinD, pinSpan_mm: p.stowPinSpan, pinAllowable_MPa: shaftAllow,
+      plateThickness_mm: p.stowPlateB, plateCount: p.stowPlateN, plateAllowable_MPa: p.plateAllow });
+    stowed = { windPressure_Pa: wBoom.windPressure_Pa, caseA: caseA, caseB: caseB,
+      memberA: memberOf(caseA, '搁置工况A截面'), memberB: memberOf(caseB, '搁置工况B截面'),
+      support: support, sectionArea_mm2: secA, sectionModulus_mm3: secW };
+  }
+  var checklist = C.manufacturerChecklist({ optPersonnel: p.optPersonnel, optSubsea: p.optSubsea,
+    optCT: p.optCT, ahcEnabled: p.optAHC, apiCv: p.apiCv, alphaAbove: p.alphaAbove, K: daf.K,
+    personnelLocked: p.persCTLocked, stowedEnabled: p.optStowed });
+  var phase3 = { chart: chart, personnel: personnel, stowed: stowed, checklist: checklist,
+    references: C.normativeReferences() };
+  return { daf: daf, hoist: hoist, geo: geo, thrustUsed: thrustUsed, cyl: cyl, slew: slew, pump: pump, ct: ct, structure: structure, phase3: phase3 };
 }
 
 function rows(p, r) {
@@ -260,14 +319,68 @@ function rows(p, r) {
   add('轴承', '当量载荷 / 静载安全系数 / 动载比', 'n=C0/P0，C/P', fmt(st.bearing.equivalentLoad_kN, 1) + ' / ' + fmt(st.bearing.staticSafety, 2) + ' / ' + fmt(st.bearing.dynamicRatio, 2), 'kN / — / —',
     st.bearing.staticSafety >= p.bearingReq ? '满足' : '不满足');
   pinRows('油缸轴', st.pinCyl, '单缸推力 ' + fmt(st.cylPinLoad, 1) + ' kN，M=F·L/4');
+  var ph = r.phase3;
+  add('多工况', '附加重量 q上 / q下（绳重）', '吊钩索具+绳线密度×放绳长度', fmt(ph.chart.qAbove_t) + ' / ' + fmt(ph.chart.qBelow_t) +
+    '（' + fmt(ph.chart.ropeWeightAbove_t) + ' / ' + fmt(ph.chart.ropeWeightBelow_t) + '）', 't');
+  ph.chart.rows.forEach(function (x) {
+    add('多工况载荷表', 'R=' + x.radius_m + ' m，SWL=' + x.swl_t + ' t',
+      '水下上限=K(SWL+q上)−q下；载人上限=50%SWL',
+      '水下 ' + fmt(x.subseaSwlLimit_t) + ' / 有效K ' + fmt(x.effectiveK, 3) + ' / 载人 ' + fmt(x.personnelSwlLimit_t) +
+      ' / 钩载 ' + fmt(x.designHookAbove_t) + '=' + fmt(x.designHookBelowAtLimit_t) +
+      (x.ctVmax_mps != null ? ' / CT vmax ' + fmt(x.ctVmax_mps, 3) + ' m/s，P ' + fmt(x.ctPowerRequired_kW, 1) + ' kW' : ''),
+      't', x.ctPowerPass == null ? '' : (x.ctPowerPass ? '满足（恒张力功率）' : '不满足（恒张力功率）'));
+  });
+  if (ph.personnel) {
+    var pe = ph.personnel;
+    add('载人深化', '实际总重 / 控制上限 / 利用率', '上限取多工况载人上限最小值', fmt(pe.gross_t) + ' / ' + fmt(pe.limit_t) + ' / ' + fmt(pe.utilization, 3), 't / —',
+      pe.utilization <= 1 ? '满足' : '不满足');
+    add('载人深化', '绳系数下限 / 实际', 'MAX(2η,8)', fmt(pe.ropeSafetyMin) + ' / ' + fmt(p.persRopeActual), '—',
+      p.persRopeActual >= pe.ropeSafetyMin ? '满足' : '不满足');
+    add('载人深化', '吊具需求（2倍）/ 额定', '2×载人总重力', fmt(pe.slingRequired_kN, 1) + ' / ' + fmt(p.persSlingRated, 1), 'kN',
+      p.persSlingRated >= pe.slingRequired_kN ? '满足' : '不满足');
+    add('载人深化', '吊篮需求（10:1）/ 额定', '10×吊篮毛重力', fmt(pe.basketRequired_kN, 1) + ' / ' + fmt(p.persBasketRated, 1), 'kN',
+      p.persBasketRated >= pe.basketRequired_kN ? '满足' : '不满足');
+    add('载人深化', '环境 Hs / 风速（实际/上限）', '用户填上限判定', fmt(p.hs) + '/' + fmt(p.persHsLimit) + ' m，' + fmt(p.persWindActual) + '/' + fmt(p.persWindLimit) + ' m/s', '—',
+      (p.hs <= p.persHsLimit && p.persWindActual <= p.persWindLimit) ? '满足' : '不满足');
+    add('载人深化', '恒张力/AHC 锁定', '载人时须锁定停用', (p.optCT ? ('恒张力' + (p.persCTLocked ? '已锁定' : '未锁定')) : '无恒张力') +
+      '；' + (p.optAHC ? ('AHC' + (p.persAHCLocked ? '已锁定' : '未锁定')) : '无AHC'), '—',
+      ((!p.optCT || p.persCTLocked) && (!p.optAHC || p.persAHCLocked)) ? '满足' : '不满足');
+  }
+  if (ph.stowed) {
+    var so = ph.stowed;
+    add('搁置', '搁置风压 q', 'q=0.613v²，v=' + p.stowWindSpeed + ' m/s', fmt(so.windPressure_Pa, 1), 'Pa');
+    [['A', so.caseA, so.memberA], ['B', so.caseB, so.memberB]].forEach(function (t) {
+      var cs = t[1], mb = t[2];
+      add('搁置', '工况' + t[0] + ' Q / 总剪力 / M', 'Q=(cosθ+a垂)Σmg；M=√(Mx²+My²)',
+        fmt(cs.vertical_kN, 1) + ' / ' + fmt(cs.shear_kN, 1) + ' / ' + fmt(cs.moment_kNm, 1), 'kN / kN·m');
+      add('搁置', '工况' + t[0] + ' σmax / σmin / τ / σcp', 'σ=−Q/A±M/W，τ=V/A，σcp=√(σ²+3τ²)',
+        fmt(mb.sigmaMax_MPa, 1) + ' / ' + fmt(mb.sigmaMin_MPa, 1) + ' / ' + fmt(mb.tau_MPa, 1) + ' / ' + fmt(mb.sigmaComposite_MPa, 1), 'MPa',
+        mb.utilization <= 1 ? '满足' : '不满足');
+      if (mb.bucklingUtilization != null) add('搁置', '工况' + t[0] + ' 屈曲利用率', '复用二期压弯屈曲（保守口径）', fmt(mb.bucklingUtilization, 3), '—',
+        mb.bucklingUtilization <= 1 ? '满足' : '不满足');
+    });
+    add('搁置', '支座反力 / 铰点反力', 'R=(k·Gb·lg+M风)/L支座', fmt(so.support.supportReaction_kN, 1) + ' / ' + fmt(so.support.pivotReaction_kN, 1), 'kN');
+    if (so.support.pin) add('搁置', '搁置销复合应力 / 挤压', 'σ=M/W，M=F·L/4；σj=N/(d·B·板数)',
+      fmt(so.support.pin.sigmaComposite_MPa, 1) + ' / ' + fmt(so.support.pin.plateBearing_MPa, 1), 'MPa',
+      (so.support.pin.utilization <= 1 && so.support.pin.plateUtilization <= 1) ? '满足' : '不满足');
+  }
+  ph.checklist.forEach(function (x, i) {
+    add('厂家确认清单', (i + 1) + '. ' + x.item, x.reason, x.priority, '优先级');
+  });
+  ph.references.forEach(function (x) {
+    add('规范出处', x.topic, x.note, x.ref, '条款号');
+  });
   return out;
 }
 
 function checksHtml(r) {
   var st = r.structure;
+  var ph = r.phase3;
   var all = r.daf.checks.concat(r.hoist.checks, r.cyl.checks, r.slew.checks, r.pump.checks,
     st.tower.checks, st.towerPlate.checks, st.front.checks, st.main.checks, st.base.checks,
-    st.baseShell.checks, st.pinSup.checks, st.pinSheave.checks, st.bearing.checks, st.pinCyl.checks);
+    st.baseShell.checks, st.pinSup.checks, st.pinSheave.checks, st.bearing.checks, st.pinCyl.checks,
+    ph.personnel ? ph.personnel.checks : [],
+    ph.stowed ? ph.stowed.memberA.checks.concat(ph.stowed.memberB.checks, ph.stowed.support.checks) : []);
   if (r.ct && r.ct.powerPass != null) all.push({ name: '恒张力补偿功率 ≤ 主电机总功率', pass: r.ct.powerPass });
   if (!all.length) return '';
   return '<h3>校核结论</h3><table><tr><th>项目</th><th>结论</th></tr>' +
@@ -286,9 +399,9 @@ function bookHtml(p, r, rs) {
   var today = new Date().toISOString().slice(0, 10);
   return '<div class="cover"><h2>起重机计算书</h2><p>' + esc(p.model || '（型号未填）') + ' · ' + esc(p.type) + '</p>' +
     '<p>项目：' + esc(p.project || '—') + '</p><p>编制：' + esc(p.author || '—') + '　校对：' + esc(p.checker || '—') + '　审核：' + esc(p.approver || '—') + '</p>' +
-    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一/二期生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
+    '<p>日期：' + today + '</p><p class="src">由 crane-calc-book 一/二/三期生成。免责声明：初步核算辅助，不替代有限元分析、图纸、持证工程师校核与船级社送审；规范只引条款号，送审以持证原文与厂家计算书为准。</p></div>' +
     '<h3>目录</h3><ol><li>总体与机构（1.1 概述 / 1.2 作业条件 / 1.3 基本技术数据 / 1.4 起升机构 / 1.5 折臂·伸缩机构 / 1.6 变幅机构 / 1.7 回转机构 / 1.8 电机和液压泵）</li>' +
-    '<li>结构与零件强度（二期，未实现）</li><li>搁置状态（三期，未实现）</li><li>附录：DAF/载人/水下/恒张力核算与规范出处</li></ol>' +
+     '<li>结构与零件强度（2.1–2.11）</li><li>搁置状态（工况Ⅲ，工况A/B）</li><li>附录：DAF/多工况载荷表/载人/水下/恒张力、规范出处表与厂家确认清单</li></ol>' +
     '<h3>1. 总体与机构</h3>' +
     '<p><b>1.2 作业条件：</b>海域 ' + (p.area === 'harbour' ? '港区/遮蔽' : '近海') + '，Hs=' + p.hs + ' m。DAF 口径见附录。</p>' +
     '<p><b>1.3 基本技术数据：</b>SWL ' + p.swl + ' t @ ' + p.radius + ' m，R ' + p.rmin + '–' + p.rmax + ' m，起升速度 ' + p.hoistSpeed + ' m/min，起升高度 ' + p.liftHeight + ' m，回转 ' + p.slewSpeed + ' r/min，主电机总功率 ' + p.motorPower + ' kW。</p>' +
@@ -323,12 +436,30 @@ function bookHtml(p, r, rs) {
     '<p><b>2.9 主要零件 / 2.10 臂架轴承 / 2.11 变幅油缸轴：</b>轴 σ=M/W、τ=N/A、σcp=√(σ²+3τ²)，' +
     '支撑板挤压 σj=N/(d·B·板数)，轴承静载安全系数 n=C0/P0。</p>' +
     tableHtml(rs.filter(function (x) { return x.sec.indexOf('零件') === 0 || x.sec === '轴承' || x.sec === '油缸轴'; })) +
-    '<h3>3. 搁置状态</h3><p>三期实现，本版未计算。</p>' +
-    '<h3>4. 附录：DAF / 载人 / 水下 / 恒张力核算</h3>' +
+    '<h3>3. 搁置状态（工况Ⅲ）</h3>' +
+    (r.phase3.stowed ?
+      '<p>搁置风速 ' + p.stowWindSpeed + ' m/s，q=0.613v²=' + fmt(r.phase3.stowed.windPressure_Pa, 1) + ' Pa，风力 F=C1·q·A（C1=' + p.stowWindCoeff + '）；' +
+      '船体运动口径：垂向加速度 ' + p.stowAccelV + 'g、水平加速度 ' + p.stowAccelH + 'g、倾斜 ' + p.stowTilt + '°（用户可调，送审口径须厂家/船级社确认）。' +
+      'Q=(cosθ+a垂)Σmg；工况A Fx=a水·mg(+塔身风力)、Fy=sinθ·mg；工况B Fy=(sinθ+a水)mg+风力；M=√(Mx²+My²)；' +
+      'σ=−Q/A±M/W，τ=V/A，σcp=√(σ²+3τ²)，屈曲复用二期压弯保守口径。校核截面 A=' + fmt(r.phase3.stowed.sectionArea_mm2, 0) +
+      ' mm²、W=' + fmt(r.phase3.stowed.sectionModulus_mm3, 0) + ' mm³（0 时取基柱截面）。臂架搁置支座反力为通用静力平衡，须按图纸复核。</p>' +
+      tableHtml(rs.filter(function (x) { return x.sec === '搁置'; }))
+      : '<p>搁置开关未启用，本章未计算。</p>') +
+    '<h3>4. 附录：DAF / 多工况载荷表 / 载人 / 水下 / 恒张力核算</h3>' +
     '<p class="formula">K = α上/α下 = ' + p.alphaAbove + '/' + p.alphaBelow + ' = ' + fmt(r.daf.K, 3) +
     '；水上总倍数 = ' + fmt(r.daf.totalAbove, 3) + '；水下总倍数 = ' + fmt(r.daf.totalBelow, 3) + '</p>' +
     tableHtml(rs.filter(function (x) { return ['DAF', '载人', '恒张力'].indexOf(x.sec) >= 0; })) +
+    '<p><b>多工况载荷表：</b>逐半径水下上限（K 折减+绳重随放绳长度）、有效 K、载人上限、水上/水下等效钩载一致性与恒张力逐工况 vmax/功率见下表。' +
+    '推导上限须厂家正式水下载荷表确认。</p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '多工况' || x.sec === '多工况载荷表'; })) +
+    (r.phase3.personnel ? '<p><b>载人深化：</b>实际总重、绳系数 MAX(2η,8)、吊具 2 倍、吊篮 10:1、环境限制与恒张力/AHC 锁定校核见下表；' +
+      '2倍/10:1 与环境上限为既有核算口径/用户填入值，送审以持证规范与厂家手册为准。</p>' +
+      tableHtml(rs.filter(function (x) { return x.sec === '载人深化'; })) : '') +
     checksHtml(r) +
+    '<p><b>规范出处表（只引条款号）：</b></p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '规范出处'; })) +
+    '<p><b>待厂家确认清单（按当前输入与开关自动生成）：</b></p>' +
+    tableHtml(rs.filter(function (x) { return x.sec === '厂家确认清单'; })) +
     '<p class="src">规范出处（只引条款号）：BV NR526 Ch.3 Sec.1 [2.3.2] 水上 αCZ 指导曲线；Ch.3 Sec.2 [1.1]–[2.2.2] 水下 αCZ；' +
     'Ch.2 Sec.2 [2.1.3]、[4.1.3] ΨCZ 与总设计载荷；Ch.3 Sec.1 [3.5] 恒张力/运动补偿；Ch.3 Sec.3 载人。' +
     'API Spec 2C：Cv 为总倍数、不与 ΨCZ 叠加，第 8 版水下无公开固定 Cv 值，用户填入值须注明版本与方法。' +

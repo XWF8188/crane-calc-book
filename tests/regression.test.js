@@ -257,6 +257,93 @@ eq('屈曲长细比随长度增大', buck2.slenderness > buck1.slenderness, true
 eq('屈曲许用随长度减小', buck2.bucklingAllowable_MPa < buck1.bucklingAllowable_MPa, true);
 
 
+// --- 三期 搁置状态（匿名算例：v=55m/s, C1=1.6, θ=30°, a垂=1.0g, a水=0.5g, g=9.8）---
+// 风压 q=0.613×55²=1854.3Pa；臂架风力 1.6×1854.3×39.4/1000=116.897kN
+let swind = C.stowedWind({ windSpeed_mps: 55, windCoeff: 1.6, area_m2: 39.4 });
+near('搁置风压', swind.windPressure_Pa, 1854.3, 0.005);
+near('搁置臂架风力', swind.force_kN, 116.897, 0.005);
+const stowComps = [
+  { name: '臂架', mass_kg: 45900, height_m: 4.352, windForce_kN: 116.897 },
+  { name: '塔身', mass_kg: 25000, height_m: 3.680, windForce_kN: 22.982, windInCaseA: true, windForceCaseB_kN: 48.518 },
+  { name: '机房', mass_kg: 3856, height_m: 1.100, windForce_kN: 25.536, windForceCaseB_kN: 0 }];
+let stowA = C.stowedCase({ mode: 'A', components: stowComps, g: 9.8 });
+near('搁置工况A 垂向Q', stowA.vertical_kN, 1367.067, 0.005);
+near('搁置工况A ΣFx', stowA.fx_kN, 389.287, 0.005);
+near('搁置工况A ΣFy', stowA.fy_kN, 366.304, 0.005);
+near('搁置工况A 总剪力', stowA.shear_kN, 534.531, 0.005);
+near('搁置工况A Mx', stowA.mx_kNm, 1534.967, 0.005);
+near('搁置工况A My', stowA.my_kNm, 1450.392, 0.005);
+near('搁置工况A M', stowA.moment_kNm, 2111.815, 0.005);
+let stowMem = C.stowedMember({ area_mm2: 138934, Wx_mm3: 118802377, vertical_kN: stowA.vertical_kN,
+  moment_kNm: stowA.moment_kNm, shear_kN: stowA.shear_kN, allowable_MPa: 248.23 });
+near('搁置工况A σmax', stowMem.sigmaMax_MPa, 7.9, 0.01);
+near('搁置工况A σmin', stowMem.sigmaMin_MPa, -27.6, 0.005);
+near('搁置工况A τ', stowMem.tau_MPa, 3.8, 0.02);
+near('搁置工况A σcp', stowMem.sigmaComposite_MPa, 28.4, 0.005);
+let stowB = C.stowedCase({ mode: 'B', components: stowComps, g: 9.8 });
+near('搁置工况B ΣFy', stowB.fy_kN, 898.024, 0.005);
+near('搁置工况B M', stowB.moment_kNm, 3588.066, 0.005);
+stowMem = C.stowedMember({ area_mm2: 138934, Wx_mm3: 118802377, vertical_kN: stowB.vertical_kN,
+  moment_kNm: stowB.moment_kNm, shear_kN: stowB.shear_kN, allowable_MPa: 248.23 });
+near('搁置工况B σmax', stowMem.sigmaMax_MPa, 20.4, 0.01);
+near('搁置工况B σmin', stowMem.sigmaMin_MPa, -40.0, 0.005);
+near('搁置工况B τ', stowMem.tau_MPa, 6.5, 0.01);
+near('搁置工况B σcp', stowMem.sigmaComposite_MPa, 41.6, 0.005);
+// 支座反力静力平衡：R=k·Gb·lg/L，铰点=k·Gb−R
+let sup = C.stowedSupport({ boomWeight_kN: 140, cgDist_m: 6, supportDist_m: 10, loadFactor: 1.5,
+  pinDiameter_mm: 120, pinSpan_mm: 200, pinAllowable_MPa: 533.33, plateThickness_mm: 40, plateCount: 2, plateAllowable_MPa: 226 });
+near('搁置支座反力', sup.supportReaction_kN, 126, 1e-9);
+near('搁置铰点反力', sup.pivotReaction_kN, 84, 1e-9);
+eq('搁置销校核通过', sup.checks.every(function (c) { return c.pass; }), true);
+
+// --- 三期 多工况载荷表（既有结论：50t 六半径，K=0.65）---
+let chart = C.loadChart({ cases: [
+    { radius_m: 11, swl_t: 50 }, { radius_m: 12, swl_t: 40 }, { radius_m: 15, swl_t: 30 },
+    { radius_m: 19.5, swl_t: 20 }, { radius_m: 27.5, swl_t: 10 }, { radius_m: 36, swl_t: 5 }],
+  alphaAbove: 1.30, alphaBelow: 2.00, psiCZ: 1.15, hookRigging_t: 0, ropeDensity_kg_m: 0,
+  ropeSafetyCargo: 5, ctAvailablePower_kW: 220, ctCompSpeed_mps: 0.5, ctEfficiency: 0.8, g: 9.81 });
+[32.5, 26, 19.5, 13, 6.5, 3.25].forEach(function (want, i) {
+  near('多工况水下上限 R=' + chart.rows[i].radius_m, chart.rows[i].subseaSwlLimit_t, want, 1e-9);
+});
+[25, 20, 15, 10, 5, 2.5].forEach(function (want, i) {
+  near('多工况载人上限 R=' + chart.rows[i].radius_m, chart.rows[i].personnelSwlLimit_t, want, 1e-9);
+});
+near('多工况有效K', chart.rows[0].effectiveK, 0.65, 1e-9);
+eq('多工况钩载一致性差≈0', Math.abs(chart.rows[0].hookConsistencyDiff_t) < 1e-9, true);
+near('多工况CT vmax(32.5t)', chart.rows[0].ctVmax_mps, 0.552, 0.005);
+near('多工况CT功率(32.5t@0.5)', chart.rows[0].ctPowerRequired_kW, 199.3, 0.005);
+// 绳重随放绳：钩1.2t + 8kg/m×60/50m => q上=1.68, q下=1.60；50t水下上限=0.65×51.68−1.60=31.992
+chart = C.loadChart({ cases: [{ radius_m: 11, swl_t: 50 }], alphaAbove: 1.30, alphaBelow: 2.00, psiCZ: 1.15,
+  hookRigging_t: 1.2, ropeDensity_kg_m: 8, paidOutAbove_m: 60, paidOutBelow_m: 50 });
+near('绳重 q上', chart.qAbove_t, 1.68, 1e-9);
+near('绳重 q下', chart.qBelow_t, 1.60, 1e-9);
+near('含绳重水下上限', chart.rows[0].subseaSwlLimit_t, 31.992, 1e-9);
+near('含绳重有效K', chart.rows[0].effectiveK, 0.63984, 1e-9);
+
+// --- 三期 载人深化 ---
+let pers = C.personnelCheck({ personnelGross_t: 2, personnelLimit_t: 25, g: 9.81,
+  ropeSafetyCargo: 5, ropeSafetyActual: 10, slingRated_kN: 50, basketRated_kN: 250,
+  hsActual_m: 1.5, hsLimit_m: 2.0, windActual_mps: 8, windLimit_mps: 10,
+  constantTensionEnabled: true, constantTensionLocked: true, ahcEnabled: true, ahcLocked: true });
+near('载人绳系数下限', pers.ropeSafetyMin, 10, 1e-9);
+near('载人吊具需求2倍', pers.slingRequired_kN, 39.24, 1e-9);
+near('吊篮需求10倍', pers.basketRequired_kN, 196.2, 1e-9);
+eq('载人校核全满足', pers.checks.every(function (c) { return c.pass; }), true);
+pers = C.personnelCheck({ personnelGross_t: 30, personnelLimit_t: 25, ropeSafetyCargo: 3, ropeSafetyActual: 7,
+  hsActual_m: 2.5, hsLimit_m: 2.0, constantTensionEnabled: true, constantTensionLocked: false });
+near('载人绳系数下限 MAX(2*3,8)', pers.ropeSafetyMin, 8, 1e-9);
+eq('载人超限/未锁定应不满足', pers.checks.some(function (c) { return !c.pass; }), true);
+
+// --- 三期 厂家清单动态生成 ---
+let listFull = C.manufacturerChecklist({ optPersonnel: true, optSubsea: true, optCT: true, ahcEnabled: true,
+  alphaAbove: 1.30, K: 0.65, personnelLocked: false, stowedEnabled: true });
+let listBare = C.manufacturerChecklist({});
+eq('厂家清单随开关增减', listFull.length > listBare.length, true);
+eq('厂家清单含API未填项', listFull.some(function (x) { return x.item.indexOf('API Spec 2C 版本') >= 0; }), true);
+let listCv = C.manufacturerChecklist({ apiCv: 1.33 });
+eq('厂家清单API已填改证明项', listCv.some(function (x) { return x.item.indexOf('已填 API Cv') >= 0; }), true);
+eq('规范出处表非空', C.normativeReferences().length >= 8, true);
+
 // --- 边界 ---
 try { C.daf({ swl_t: 0, alphaAbove: 1.3, alphaBelow: 2 }); console.log('FAIL 零SWL应抛错'); fail++; }
 catch (e) { console.log('PASS 零SWL抛错: ' + e.message); pass++; }

@@ -6,7 +6,7 @@ fieldset{background:var(--card);border:1px solid var(--line);border-radius:10px;
 legend{font-weight:700;color:var(--acc);padding:0 6px}
 label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}
 label.check{flex-direction:row;align-items:center;color:var(--ink);font-size:15px}
-input,select{padding:8px;border:1px solid var(--line);border-radius:6px;font-size:15px;color:var(--ink);background:#fff}
+input,select,textarea{padding:8px;border:1px solid var(--line);border-radius:6px;font-size:15px;color:var(--ink);background:#fff;font-family:inherit}
 .hint{grid-column:1/-1;color:var(--mut);font-size:13px;margin:0}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
 button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:11px 18px;font-size:15px;cursor:pointer}

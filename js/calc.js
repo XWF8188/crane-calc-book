@@ -696,10 +696,242 @@
     return r;
   }
 
+  /*
+   * 三期 搁置状态（计算书第 3 章，工况Ⅲ）
+   * 依据算例口径：搁置风速 55 m/s、风压 q=0.613·v²、风力 F=C1·q·A（C1=1.6）；
+   * 船体运动：垂向加速度 1.0g、水平加速度 0.5g、倾斜 30°（均用户可调）。
+   * 分量（m 为部件质量 kg，h 为部件重心至校核截面高度 m）：
+   *   垂向 Q=(cosθ+a垂/g)·m·g；
+   *   工况A（横向组合）Fx=a水/g·m·g(+该部件计入A的风力)，Fy=sinθ·m·g；
+   *   工况B（纵向组合）Fx=0，Fy=(sinθ+a水/g)·m·g+风力。
+   *   Mx=ΣFx·h，My=ΣFy·h，M=√(Mx²+My²)，总剪力 Fx总=√((ΣFx)²+(ΣFy)²)。
+   * 截面应力 σmax=−Q/A+M/W，σmin=−Q/A−M/W，τ=Fx总/A，σcp=√(σmin²+3τ²)
+   * （取绝对值较大纤维）。工况1/2 数值回归复算一致（见测试）；
+   * 工况3/4 依据算例应力数值与公式代入不一致，未纳入回归，见缺口清单。
+   * 搁置支座反力为通用静力平衡（依据文件未提取支座销算例，须按图纸复核）。
+   */
+  function stowedWind(o) {
+    var v = Math.max(0, num(o.windSpeed_mps == null ? 55 : o.windSpeed_mps));
+    var q = 0.613 * v * v;
+    var C1 = num(o.windCoeff == null ? 1.6 : o.windCoeff);
+    return { windSpeed_mps: v, windPressure_Pa: q,
+      force_kN: C1 * q * Math.max(0, num(o.area_m2)) / 1000 };
+  }
+  function stowedCase(o) {
+    var g = num(o.g, 9.8) || 9.8;
+    var tilt = num(o.tilt_deg == null ? 30 : o.tilt_deg) * Math.PI / 180;
+    var aV = num(o.verticalAccel_g == null ? 1.0 : o.verticalAccel_g);
+    var aH = num(o.horizontalAccel_g == null ? 0.5 : o.horizontalAccel_g);
+    var mode = o.mode === 'B' ? 'B' : 'A';
+    var comps = (o.components || []).map(function (c) {
+      var mg = pos(c.mass_kg, '部件质量') * g / 1000; // kN
+      var wind = Math.max(0, num(c.windForce_kN));
+      var fx, fy;
+      if (mode === 'A') { fx = aH * mg + (c.windInCaseA ? wind : 0); fy = Math.sin(tilt) * mg; }
+      else { fx = 0; fy = (Math.sin(tilt) + aH) * mg + (c.windForceCaseB_kN == null ? wind : Math.max(0, num(c.windForceCaseB_kN))); }
+      return { name: c.name || '', mass_kg: num(c.mass_kg), height_m: num(c.height_m),
+        weight_kN: mg, vertical_kN: (Math.cos(tilt) + aV) * mg, fx_kN: fx, fy_kN: fy,
+        mx_kNm: fx * num(c.height_m), my_kNm: fy * num(c.height_m), windForce_kN: wind };
+    });
+    if (!comps.length) throw new Error('搁置计算至少填一个部件');
+    var sum = function (k) { return comps.reduce(function (s, c) { return s + c[k]; }, 0); };
+    var Mx = sum('mx_kNm'), My = sum('my_kNm'), Fx = sum('fx_kN'), Fy = sum('fy_kN');
+    return { mode: mode, components: comps, vertical_kN: sum('vertical_kN'),
+      fx_kN: Fx, fy_kN: Fy, shear_kN: Math.hypot(Fx, Fy),
+      mx_kNm: Mx, my_kNm: My, moment_kNm: Math.hypot(Mx, My) };
+  }
+  function stowedMember(o) {
+    var A = pos(o.area_mm2, '搁置截面积 A'), W = pos(o.Wx_mm3, '搁置截面模量 W');
+    var Q = num(o.vertical_kN), M = num(o.moment_kNm), V = num(o.shear_kN);
+    var sigmaMax = -Q * 1000 / A + Math.abs(M) * 1e6 / W;
+    var sigmaMin = -Q * 1000 / A - Math.abs(M) * 1e6 / W;
+    var tau = Math.abs(V) * 1000 / A;
+    var sigmaCp = Math.sqrt(Math.pow(Math.max(Math.abs(sigmaMax), Math.abs(sigmaMin)), 2) + 3 * tau * tau);
+    var r = { sigmaMax_MPa: sigmaMax, sigmaMin_MPa: sigmaMin, tau_MPa: tau,
+      sigmaComposite_MPa: sigmaCp, checks: [] };
+    if (o.allowable_MPa) {
+      r.utilization = sigmaCp / num(o.allowable_MPa);
+      r.checks.push({ name: (o.name || '搁置构件') + ' 复合应力 ≤ 许用应力', pass: sigmaCp <= num(o.allowable_MPa), value: sigmaCp });
+    }
+    if (o.length_mm) { // 屈曲复用二期 memberCheck（压弯保守口径）
+      var chk = memberCheck({ name: o.name || '搁置构件', area_mm2: A, Wx_mm3: W,
+        radiusGyration_mm: o.radiusGyration_mm, axial_kN: Q, moment_kNm: M, shear_kN: V,
+        allowable_MPa: o.allowable_MPa || 1e9, compositeAllowable_MPa: o.allowable_MPa || 1e9,
+        length_mm: o.length_mm, mu: o.mu, yield_MPa: o.yield_MPa,
+        youngsModulus_MPa: o.youngsModulus_MPa, bucklingSafety: o.bucklingSafety });
+      r.slenderness = chk.slenderness; r.bucklingAllowable_MPa = chk.bucklingAllowable_MPa;
+      r.bucklingUtilization = chk.bucklingUtilization;
+      r.checks.push(chk.checks[chk.checks.length - 1]);
+    }
+    return r;
+  }
+  /* 臂架搁置支座反力（通用静力平衡）：R=(k·Gb·lg+M风)/L支座，铰点反力=k·Gb−R。
+   * k 为搁置载荷系数（自重+运动加速度等效，用户填）；销校核复用 pinCheck。 */
+  function stowedSupport(o) {
+    var Gb = pos(o.boomWeight_kN, '臂架自重');
+    var k = pos(o.loadFactor == null ? 1 : o.loadFactor, '搁置载荷系数');
+    var R = (k * Gb * num(o.cgDist_m) + num(o.windMoment_kNm)) / pos(o.supportDist_m, '支座距铰点距离');
+    var r = { supportReaction_kN: R, pivotReaction_kN: k * Gb - R, checks: [] };
+    if (o.pinDiameter_mm) {
+      r.pin = pinCheck({ name: '搁置销', diameter_mm: o.pinDiameter_mm, load_kN: Math.abs(R),
+        span_mm: o.pinSpan_mm, allowable_MPa: o.pinAllowable_MPa,
+        plateThickness_mm: o.plateThickness_mm, plateCount: o.plateCount,
+        plateAllowable_MPa: o.plateAllowable_MPa });
+      r.checks = r.checks.concat(r.pin.checks);
+    }
+    return r;
+  }
+
+  /*
+   * 三期 多工况载荷表（载人/水下深化）
+   * cases=[{radius_m, swl_t}]；逐工况 q上=吊钩索具+绳线密度×水上放绳/1000，
+   * q下=吊钩索具+绳线密度×水下放绳（水深+臂端至水面，用户填总放绳）/1000；
+   * 水下上限/有效K/载人上限复用 daf()；等效钩载一致性差=水下限值钩载−水上钩载（应为0）；
+   * 恒张力逐工况以悬吊总重（水下上限+q下）算 P需求与 vmax（主动式初筛）。
+   */
+  function loadChart(o) {
+    var cases = o.cases || [];
+    if (!cases.length) throw new Error('多工况载荷表至少填一行 半径,SWL');
+    var hook = Math.max(0, num(o.hookRigging_t));
+    var dens = Math.max(0, num(o.ropeDensity_kg_m));
+    var qAbove = hook + dens * Math.max(0, num(o.paidOutAbove_m)) / 1000;
+    var qBelow = hook + dens * Math.max(0, num(o.paidOutBelow_m)) / 1000;
+    var rows = cases.map(function (c) {
+      var d = daf({ swl_t: c.swl_t, alphaAbove: o.alphaAbove, alphaBelow: o.alphaBelow,
+        alphaBelowMin: o.alphaBelowMin, psiCZ: o.psiCZ, riggingAbove_t: qAbove, riggingBelow_t: qBelow,
+        ropeSafetyCargo: o.ropeSafetyCargo });
+      var row = { radius_m: num(c.radius_m), swl_t: num(c.swl_t), K: d.K,
+        qAbove_t: qAbove, qBelow_t: qBelow,
+        subseaSwlLimit_t: d.subseaSwlLimit_t,
+        effectiveK: d.subseaSwlLimit_t / num(c.swl_t),
+        personnelSwlLimit_t: d.personnelSwlLimit_t,
+        designHookAbove_t: d.designHookAbove_t,
+        designHookBelowAtLimit_t: d.designHookBelowAtLimit_t,
+        hookConsistencyDiff_t: d.designHookBelowAtLimit_t - d.designHookAbove_t,
+        personnelRopeSafetyMin: d.personnelRopeSafetyMin || null };
+      if (o.ctAvailablePower_kW > 0 && d.subseaSwlLimit_t + qBelow > 0) {
+        var ct = constantTension({ load_t: d.subseaSwlLimit_t + qBelow,
+          compSpeed_mps: o.ctCompSpeed_mps, availablePower_kW: o.ctAvailablePower_kW,
+          efficiency: o.ctEfficiency, g: o.g });
+        row.ctSuspended_t = d.subseaSwlLimit_t + qBelow;
+        row.ctPowerRequired_kW = ct.powerRequired_kW;
+        row.ctVmax_mps = ct.vmax_mps;
+        row.ctPowerPass = ct.powerPass;
+      }
+      return row;
+    });
+    return { rows: rows, qAbove_t: qAbove, qBelow_t: qBelow,
+      ropeWeightAbove_t: dens * Math.max(0, num(o.paidOutAbove_m)) / 1000,
+      ropeWeightBelow_t: dens * Math.max(0, num(o.paidOutBelow_m)) / 1000 };
+  }
+
+  /*
+   * 载人深化校核：实际载人总重 ≤ 载人上限（50%货物SWL，取控制工况）；
+   * 绳实际安全系数 ≥ MAX(2η,8)；吊具额定 ≥ 2×载人总重力；吊篮额定 ≥ 10×吊篮毛重力
+   * （2倍/10:1 为既有核算口径，送审以持证规范与厂家手册为准）；
+   * 环境 Hs/风速实际 ≤ 用户填上限；载人时恒张力/AHC 须锁定停用（开关校验）。
+   */
+  function personnelCheck(o) {
+    var g = num(o.g, G_DEFAULT) || G_DEFAULT;
+    var gross_t = Math.max(0, num(o.personnelGross_t));
+    var r = { gross_t: gross_t, gross_kN: gross_t * g, checks: [] };
+    if (o.personnelLimit_t != null) {
+      r.limit_t = num(o.personnelLimit_t);
+      r.utilization = r.limit_t > 0 ? gross_t / r.limit_t : null;
+      r.checks.push({ name: '载人总重 ≤ 载人 SWL 上限（50%货物SWL）', pass: gross_t <= r.limit_t, value: gross_t });
+    }
+    if (o.ropeSafetyCargo > 0) {
+      r.ropeSafetyMin = Math.max(2 * num(o.ropeSafetyCargo), 8);
+      if (o.ropeSafetyActual > 0) r.checks.push({ name: '载人绳安全系数 ≥ MAX(2η,8)=' + r.ropeSafetyMin.toFixed(2),
+        pass: num(o.ropeSafetyActual) >= r.ropeSafetyMin, value: num(o.ropeSafetyActual) });
+    }
+    if (o.slingRated_kN > 0) {
+      r.slingRequired_kN = 2 * r.gross_kN;
+      r.checks.push({ name: '载人吊具额定 ≥ 2×载人总重力', pass: num(o.slingRated_kN) >= r.slingRequired_kN, value: num(o.slingRated_kN) });
+    }
+    if (o.basketRated_kN > 0) {
+      r.basketRequired_kN = 10 * r.gross_kN;
+      r.checks.push({ name: '吊篮额定 ≥ 10×吊篮毛重力（10:1）', pass: num(o.basketRated_kN) >= r.basketRequired_kN, value: num(o.basketRated_kN) });
+    }
+    if (o.hsLimit_m != null && o.hsActual_m != null && num(o.hsLimit_m) > 0)
+      r.checks.push({ name: '载人 Hs ≤ 上限 ' + o.hsLimit_m + ' m', pass: num(o.hsActual_m) <= num(o.hsLimit_m), value: num(o.hsActual_m) });
+    if (o.windLimit_mps != null && o.windActual_mps != null && num(o.windLimit_mps) > 0)
+      r.checks.push({ name: '载人风速 ≤ 上限 ' + o.windLimit_mps + ' m/s', pass: num(o.windActual_mps) <= num(o.windLimit_mps), value: num(o.windActual_mps) });
+    if (o.constantTensionEnabled)
+      r.checks.push({ name: '载人时恒张力已锁定停用', pass: !!o.constantTensionLocked, value: o.constantTensionLocked ? 1 : 0 });
+    if (o.ahcEnabled)
+      r.checks.push({ name: '载人时 AHC 已锁定停用', pass: !!o.ahcLocked, value: o.ahcLocked ? 1 : 0 });
+    return r;
+  }
+
+  /* 规范出处表（只引条款号，自动生成附录用） */
+  function normativeReferences() {
+    return [
+      { topic: '水上 αCZ 指导值', ref: 'BV NR526 Ch.3 Sec.1 [2.3.2]', note: 'Hs≤1.5m、SWL≤100t 单体船指导曲线；超出范围按公式/厂家计算' },
+      { topic: '水下 αCZ 与水下载荷表', ref: 'BV NR526 Ch.3 Sec.2 [1.1]–[2.2.2]', note: 'Hs≤1.5m 时 αCZ 通常不小于 2.00' },
+      { topic: 'ΨCZ 与总设计载荷', ref: 'BV NR526 Ch.2 Sec.2 [2.1.3]、[4.1.3]', note: '总倍数=αCZ×ΨCZ' },
+      { topic: '恒张力/运动补偿', ref: 'BV NR526 Ch.3 Sec.1 [3.5]', note: '型式、设定张力、速度与失效模式须厂家确认' },
+      { topic: '载人吊装', ref: 'BV NR526 Ch.3 Sec.3', note: '载人上限50%、绳系数、恒张力/过载保护锁定、环境限制以持证原文为准' },
+      { topic: 'API 设计倍数 Cv', ref: 'API Spec 2C（版本须注明）', note: 'Cv 为总倍数不与 ΨCZ 叠加；第8版水下无公开固定 Cv 值' },
+      { topic: '搁置状态', ref: 'BV NR526 搁置工况 / 厂家手册', note: '风速、船体运动加速度与倾斜口径须厂家/船级社确认' },
+      { topic: '机构/液压/结构公式', ref: '通用机械公式', note: '逐条出处见 docs/公式出处与缺口清单.md' }
+    ];
+  }
+
+  /*
+   * 厂家确认清单自动生成：按当前输入与开关动态增减。
+   * state: {optPersonnel,optSubsea,optCT,apiCv,alphaAbove,alphaBelow,K,hs,ctType,
+   *         personnelLocked,ahcEnabled,chartCases,stowedEnabled}
+   */
+  function manufacturerChecklist(s) {
+    s = s || {};
+    var items = [];
+    function add(item, reason, priority) { items.push({ item: item, reason: reason, priority: priority || '一般' }); }
+    add('结构设计包络按哪个水上系数设计（α上=' + (s.alphaAbove == null ? '—' : s.alphaAbove) +
+      '、K=' + (s.K == null ? '—' : Number(s.K).toFixed(3)) + ' 是否成立）',
+      '水下上限由 K 推导；若包络系数更低，水下 SWL 须同步下调', '高');
+    if (!s.apiCv) add('API Spec 2C 版本、Cv 计算方法与取值（onboard/offboard/subsea）',
+      '当前未填 API Cv；第8版水下无公开固定值，须厂家按持证版给出且不得与 ΨCZ 叠加', '高');
+    else add('已填 API Cv=' + s.apiCv + ' 的版本与计算方法证明',
+      '核对 Cv 口径（刚度/相对速度/海况）与不叠加 ΨCZ 的说明', '高');
+    if (s.optSubsea) {
+      add('水下吊装载荷表（各半径/水深）与操作手册、放绳长度指示',
+        '多工况表为推导上限，须厂家正式载荷表确认', '高');
+      add('水下 SWL 是否已扣吊钩/索具/钢丝绳重量（绳重随放绳长度）',
+        'q下 口径影响有效 K 与净载荷', '高');
+    }
+    if (s.optCT) {
+      add('恒张力型式（主动/被动蓄能器）、设定张力范围、最大收放速度、响应/超调',
+        '功率初筛仅适用于主动式；被动式须蓄能器容量/行程/张力波动数据', '高');
+      add('恒张力满载功率余量与单点失效 FMEA',
+        '逐工况 vmax 为初筛，须厂家运动分析与失效模式确认', '高');
+    }
+    if (s.ahcEnabled) add('AHC 行程/速度/精度与失效模式', '运动补偿能力须与海况升沉速度对照', '一般');
+    if (s.optPersonnel) {
+      add('载人额定（各半径）、载人吊具/吊篮证书与 2倍/10:1 证明',
+        '载人上限为货物 SWL 50% 推导值，实际额定由厂家载荷表定', '高');
+      add('载人时恒张力/AHC 与过载保护锁定逻辑、环境限制（Hs/风速/昼夜）',
+        '锁定与环境限制须厂家手册与持证规范确认' + (s.personnelLocked ? '' : '；当前输入未确认锁定'), '高');
+    }
+    add('回转支承承载曲线（Fa′/M′ 当量载荷点核对）', '工具未内置厂家曲线，只与填入许用值比对', '一般');
+    add('卷筒强度清晰原稿（壁厚/应力/安全系数）', '依据数值自相矛盾，工具未实现卷筒强度', '一般');
+    add('钢丝绳安全系数要求值、绳系图（η 指数构成）与绞车校核',
+      'Smax 指数与要求值须按实际绳系/工作级别核对', '一般');
+    add('回转最大阻力矩 Mmax 组合口径、压弯屈曲相关公式口径',
+      '工具采用保守组合/保守口径，送审口径待厂家/船级社确认', '一般');
+    if (s.stowedEnabled) add('搁置固定方式、支座/搁置销图纸与搁置风速/运动加速度口径',
+      '搁置支座反力为通用静力平衡，须按图纸与船级社口径复核', '一般');
+    add('疲劳、焊缝、开孔加强与有限元校核报告', '工具未实现，须厂家/设计方提供', '一般');
+    return items;
+  }
+
   return { daf: daf, constantTension: constantTension, hoist: hoist, cylinder: cylinder,
     cylinderGeometry: cylinderGeometry, slew: slew, slewDrive: slewDrive, boltCheck: boltCheck,
     powerPump: powerPump, materialAllowable: materialAllowable, windLoad: windLoad,
     loadCombination: loadCombination, sectionProperties: sectionProperties, memberCheck: memberCheck,
     cantileverLoad: cantileverLoad, plateBuckling: plateBuckling, shellBuckling: shellBuckling,
-    pinCheck: pinCheck, bearingCheck: bearingCheck, G_DEFAULT: G_DEFAULT };
+    pinCheck: pinCheck, bearingCheck: bearingCheck, stowedWind: stowedWind, stowedCase: stowedCase,
+    stowedMember: stowedMember, stowedSupport: stowedSupport, loadChart: loadChart,
+    personnelCheck: personnelCheck, normativeReferences: normativeReferences,
+    manufacturerChecklist: manufacturerChecklist, G_DEFAULT: G_DEFAULT };
 });
